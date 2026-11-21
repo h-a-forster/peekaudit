@@ -266,6 +266,33 @@ both arms' `value` to be non-zero and `max(baseline value, variation value) >= 1
 `value` is the metric's main sum (conversions, or the summed metric value; quantile metrics
 use a count). It is therefore neither a count of users nor a per-arm minimum.
 
+Re-read on 2026-11-21 at `living.GROWTHBOOK_COMMIT` (`c4cd05e0d7`), as text only:
+
+- Default: `packages/shared/src/constants.ts:43` `DEFAULT_MIN_SAMPLE_SIZE = 150`; the
+  organisation default `packages/shared/src/settings/resolvers/genDefaultSettings.ts:56`
+  `minimumSampleSize: 150`; a metric's own `minSampleSize` overrides it
+  (`experiments.ts:2180-2181`).
+- Rule: `packages/shared/src/experiments/experiments.ts:2165-2184` (`hasEnoughData`):
+  `if (!baselineValue || !variationValue) return false;` (2178) and
+  `return Math.max(baselineValue, variationValue) >= minSampleSize;` (2183).
+- Quantity: `getMetricSampleSize` (2145-2163) uses each arm's `value`, a quantile metric's
+  `stats.count`, or the `denominator` when the caller asks for it (only the interleaving
+  results page does). `value` is the arm's `main_sum` (`packages/stats/gbstats/gbstats.py:746`):
+  the number of conversions for a binomial metric, the summed value for a mean (revenue)
+  metric, and the numerator sum for a ratio metric.
+- Effect: `getMetricResultStatus` (2242-2349) marks a result won or lost only when
+  `shouldHighlight` (2118-2141) holds, which needs both values non-zero and
+  `hasEnoughData`; the change column renders empty when it fails
+  (`packages/front-end/components/Experiment/ChangeColumn.tsx:161`), with the message that
+  the total "must be reached in one variation before results are displayed"
+  (`packages/front-end/services/experiments.ts:823`).
+
+`peekaudit sensitivity` applies this as the `product` guard: a rejection counts only at looks
+where both arms' cumulative metric sums are non-zero and the larger is at least 150 (ratio
+metrics: the numerator sum). It does not model the product's other rules: `shouldHighlight`
+also hides a change below `minPercentChange` (default 0.005, `constants.ts:42`, shown as a
+draw), and the product's p-value adjustments, CUPED and data-quality checks are not applied.
+
 ### 4.4 Reference implementations (absolute scale, n - 1 variances)
 
 6. `ref.naive_z`: reject iff |D|/sqrt(V) > z_{0.975}; CI D +/- z_{0.975} sqrt(V).
@@ -456,7 +483,7 @@ recomputed), and `REPORT.md` with:
 peekaudit run [--config quick|full|PATH] [--out runs/NAME] [--workers N<=4] [--units GLOB] [--force]
 peekaudit status runs/NAME
 peekaudit report runs/NAME [--publish docs/results/NAME]
-peekaudit sensitivity runs/NAME [--min-arm 150] [--workers N]
+peekaudit sensitivity runs/NAME [--min-arm 150] [--workers N]   # units guard + product rule
 peekaudit compare docs/results/SMALL docs/results/LARGE --out STEM   # cross-study check
 peekaudit verify [--method NAME] [--n 2000]          # mirror-vs-engine randomised grid
 peekaudit conform --method NAME --battery smoke|quick|standard [--json PATH]
@@ -543,7 +570,13 @@ Cut or deferred, with reasons:
   `peekaudit sensitivity` recomputes each sequential method's FPR counting only rejections
   at looks where both arms hold at least 150 units; the report shows it as a sensitivity
   analysis, not as a model of the product. The product rule, confirmed later (4.3), differs:
-  it compares the larger arm's metric total with 150.
+  it compares the larger arm's metric total with 150. Since 2026-11-21 the sensitivity also
+  applies that rule as a second guard (`product`, 4.3), on the same data and analysis.
+  The published full and quick results were not rerun for it. `scripts/product_rule_sensitivity.py` runs the same
+  `unit_sensitivity` code for the gbstats sequential methods and checks every unguarded and
+  units-guarded count against the published `summary.json`; its tables are
+  `docs/results/{full,quick}/product_rule.md`. The generated `REPORT.md` files gain the
+  column at the next `peekaudit sensitivity` + `report` of a run.
 - **Full config:** k = 20 (stream140 spotify: 4), not 100, which would add about 10 CPU-hours
   of spotify bound solving; the quick config keeps k = 10 / 2.
 - **Unit JSON:** wall time and provenance (git SHA, versions) are stored in a separate

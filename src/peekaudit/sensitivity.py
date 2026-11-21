@@ -7,8 +7,13 @@ for the A/A units of a finished run, the FPR when rejections are only counted at
 both arms hold at least ``min_arm`` units (the analysis is unchanged; earlier results are
 ignored, as a dashboard with a minimum sample size could hide them). The engine libraries
 audited here apply no minimum. The threshold is GrowthBook's default of 150, but its product
-rule compares the larger arm's metric total, not users per arm (DESIGN 4.3), so this is a
-sensitivity analysis and not a model of that rule.
+rule compares the larger arm's metric total, not users per arm (DESIGN 4.3), so the units
+guard is a sensitivity analysis and not a model of that rule.
+
+A second guard, ``product``, is that rule: a rejection counts only at looks where both arms'
+metric totals are non-zero and the larger one is at least 150 (conversions, the summed
+metric value, or a ratio metric's numerator total). It depends on the data, so it is a mask
+per replicate and look. Same data, seeds and analysis as the units guard.
 
 The data are regenerated from the run's config and seeds, so the unguarded rejection count
 of every cell must equal the run's own count; cells that do not match are flagged and the
@@ -33,11 +38,13 @@ from peekaudit.methods.base import EvalContext, MethodOutput, stopping_outcome
 from peekaudit.methods.registry import all_methods
 from peekaudit.runner import StudyConfig, effective_workers, read_unit, unit_complete
 from peekaudit.scenarios import Unit, arm_counts, unit_from_id
-from peekaudit.simulate import chunk_sizes, generate_chunk
+from peekaudit.simulate import LookStats, chunk_sizes, generate_chunk
 
 #: Default minimum per arm: the number in GrowthBook's DEFAULT_MIN_SAMPLE_SIZE
 #: (packages/shared/src/constants.ts), applied here to users.
 MIN_ARM = 150
+#: GrowthBook's default minimum metric total (``hasEnoughData``, DESIGN 4.3).
+PRODUCT_MIN_TOTAL = 150
 #: Methods with a sequential claim (DESIGN 6.3).
 SEQUENTIAL_METHODS: tuple[str, ...] = (
     "gbstats.seq.rel",
@@ -56,12 +63,24 @@ def guarded_looks(totals: np.ndarray, pi: float, min_arm: int) -> np.ndarray:
     return np.minimum(n_a, n_b) >= min_arm
 
 
-def guarded_counts(out: MethodOutput, mask: np.ndarray) -> dict[str, int]:
-    """Replicates rejecting at any look, and at any look inside ``mask``."""
+def product_looks(stats: LookStats, min_total: float = PRODUCT_MIN_TOTAL) -> np.ndarray:
+    """(R, K) mask of looks that GrowthBook's default rule shows (DESIGN 4.3).
+
+    Both arms' metric totals are non-zero and the larger one is at least ``min_total``. The
+    total is the cumulative sum of the metric (for a ratio metric, of its numerator).
+    """
+    a, b = stats.sum_a, stats.sum_b
+    return (a != 0) & (b != 0) & (np.maximum(a, b) >= min_total)
+
+
+def guarded_counts(out: MethodOutput, mask: np.ndarray, product: np.ndarray) -> dict[str, int]:
+    """Replicates rejecting at any look, at any look inside ``mask`` (K,), and at any look
+    inside ``product`` (R, K)."""
     rej = out.reject != 0
     return {
         "rejections": int((stopping_outcome(out)["sign"] != 0).sum()),
         "rejections_guarded": int(rej[:, mask].any(axis=1).sum()),
+        "rejections_product": int((rej & product).any(axis=1).sum()),
     }
 
 
@@ -70,28 +89,36 @@ def sensitivity_dir(run_dir: str | Path, min_arm: int = MIN_ARM) -> Path:
 
 
 def unit_sensitivity(
-    unit: Unit, cfg: StudyConfig, methods: tuple[str, ...], min_arm: int
+    unit: Unit,
+    cfg: StudyConfig,
+    methods: tuple[str, ...],
+    min_arm: int,
+    product_min: float = PRODUCT_MIN_TOTAL,
 ) -> dict[str, Any]:
-    """Guarded and unguarded rejection counts for every claimed (method, schedule) cell."""
+    """Unguarded, units-guarded and product-guarded rejection counts for every claimed
+    (method, schedule) cell."""
     metric = unit.metric
     ms = [m for m in all_methods(methods) if m.supports(metric)]
     contexts = {s: EvalContext.for_schedule(metric, unit.n_max, s, unit.tau) for s in cfg.schedules}
     masks = {s: guarded_looks(ctx.totals, unit.pi, min_arm) for s, ctx in contexts.items()}
+    keys = ("rejections", "rejections_guarded", "rejections_product")
     counts: dict[str, dict[str, dict[str, int]]] = {
-        m.name: {
-            s: {"rejections": 0, "rejections_guarded": 0} for s in cfg.schedules if m.claims(s)
-        }
-        for m in ms
+        m.name: {s: dict.fromkeys(keys, 0) for s in cfg.schedules if m.claims(s)} for m in ms
     }
+    # Per schedule: replicate-looks the product rule shows, and replicates with any such look.
+    shown = {s: {"product_looks_shown": 0, "product_reps_shown": 0} for s in cfg.schedules}
     reps = cfg.r_aa if unit.hypothesis == "aa" else cfg.r_ab
     for c, size in enumerate(chunk_sizes(reps, cfg.chunk)):
         data = generate_chunk(unit, c, size, cfg.master_seed)
         for s, ctx in contexts.items():
             sub = data.take(ctx.cols)
+            product = product_looks(sub, product_min)
+            shown[s]["product_looks_shown"] += int(product.sum())
+            shown[s]["product_reps_shown"] += int(product.any(axis=1).sum())
             for m in ms:
                 if s not in counts[m.name]:
                     continue
-                got = guarded_counts(m.evaluate(sub, ctx), masks[s])
+                got = guarded_counts(m.evaluate(sub, ctx), masks[s], product)
                 for key, v in got.items():
                     counts[m.name][s][key] += v
     cells: dict[str, dict[str, dict[str, Any]]] = {}
@@ -101,6 +128,7 @@ def unit_sensitivity(
             cells[name][s] = {
                 "n": reps,
                 **cnt,
+                **shown[s],
                 "guarded_looks": int(masks[s].sum()),
                 "looks": int(masks[s].size),
             }
@@ -108,6 +136,7 @@ def unit_sensitivity(
         "unit": unit.id,
         "config_hash": cfg.hash(),
         "min_arm": min_arm,
+        "product_min_total": product_min,
         "methods": list(methods),
         "cells": cells,
     }
@@ -148,6 +177,7 @@ def _done(path: Path, cfg: StudyConfig, methods: tuple[str, ...], min_arm: int) 
     return (
         d.get("config_hash") == cfg.hash()
         and d.get("min_arm") == min_arm
+        and d.get("product_min_total") == PRODUCT_MIN_TOTAL
         and d.get("methods") == list(methods)
     )
 
@@ -208,11 +238,17 @@ def run_sensitivity(
 def load_sensitivity(run_dir: str | Path, min_arm: int = MIN_ARM) -> list[dict[str, Any]]:
     """Checkpoints of the run's current config (empty if none).
 
-    A ``--force`` rerun with another config keeps the folder, so older checkpoints are skipped.
+    A ``--force`` rerun with another config keeps the folder, so older checkpoints are skipped,
+    as are checkpoints written before the product guard existed (rerun the sensitivity).
     """
     d = sensitivity_dir(run_dir, min_arm)
     if not d.exists():
         return []
     manifest = json.loads((Path(run_dir) / "manifest.json").read_text(encoding="utf-8"))
     rows = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(d.glob("*.json"))]
-    return [r for r in rows if r.get("config_hash") == manifest["config_hash"]]
+    return [
+        r
+        for r in rows
+        if r.get("config_hash") == manifest["config_hash"]
+        and r.get("product_min_total") == PRODUCT_MIN_TOTAL
+    ]

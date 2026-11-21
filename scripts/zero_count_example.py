@@ -1,4 +1,7 @@
-"""Standalone illustration (engines called directly, no peekaudit code).
+"""Standalone illustration (engines called directly).
+
+``call_engine`` bridges the call signature and field names of gbstats 0.8.0 (PyPI) and
+GrowthBook main. Checked on 0.8.0 and against a stand-in for main's API, not on main itself.
 
 Why fixed-horizon z-tests reject far too often on rare conversions with a small arm: when
 the treatment arm has zero conversions, its plug-in variance p(1 - p) is 0, the standard
@@ -14,11 +17,27 @@ Usage: uv run python scripts/zero_count_example.py
 
 from __future__ import annotations
 
+import inspect
 import warnings
 
 import pandas as pd
 
 warnings.filterwarnings("ignore")
+
+
+def call_engine(test_cls, stat_a, stat_b, config):  # type: ignore[no-untyped-def]
+    """One gbstats test result as (error_message, p_value).
+
+    gbstats 0.8.0 (PyPI) takes ``(stat_a, stat_b, config)`` and returns snake_case fields;
+    GrowthBook main takes ``([(stat_a, stat_b)], config)`` and returns camelCase ones.
+    """
+    params = list(inspect.signature(test_cls.__init__).parameters)
+    if params[1] == "stats":
+        res = test_cls([(stat_a, stat_b)], config).compute_result()
+    else:
+        res = test_cls(stat_a, stat_b, config).compute_result()
+    err = getattr(res, "error_message", getattr(res, "errorMessage", None))
+    return err, getattr(res, "p_value", getattr(res, "pValue", None))
 
 
 def spotify() -> None:
@@ -45,15 +64,18 @@ def spotify() -> None:
 
 
 def gbstats() -> None:
-    from gbstats.frequentist.tests import TwoSidedTTest
+    from gbstats.frequentist.tests import FrequentistConfig, TwoSidedTTest
     from gbstats.models.statistics import ProportionStatistic
 
-    res = TwoSidedTTest(
-        ProportionStatistic(n=800, sum=8), ProportionStatistic(n=200, sum=0)
-    ).compute_result()
+    err, p = call_engine(
+        TwoSidedTTest,
+        ProportionStatistic(n=800, sum=8),
+        ProportionStatistic(n=200, sum=0),
+        FrequentistConfig(),
+    )
     print(
-        f"gbstats TwoSidedTTest, same data: p = {res.p_value}, "
-        f"error = {res.error_message!r} (zero variance -> no result, so no rejection)"
+        f"gbstats TwoSidedTTest, same data: p = {p}, "
+        f"error = {err!r} (zero variance -> no result, so no rejection)"
     )
 
 

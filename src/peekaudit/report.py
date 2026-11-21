@@ -24,7 +24,7 @@ from peekaudit.gst import crossing_probability
 from peekaudit.methods.registry import METHOD_NAMES
 from peekaudit.runner import StudyConfig, read_unit, unit_complete, unit_provenance
 from peekaudit.scenarios import ALPHA, METRICS, arm_counts
-from peekaudit.sensitivity import MIN_ARM, load_sensitivity
+from peekaudit.sensitivity import MIN_ARM, PRODUCT_MIN_TOTAL, load_sensitivity
 from peekaudit.stats import binom_sf_test, clopper_pearson, holm
 
 #: Nominal fixed-look level of each method (Bayes ctw95 is a level-0.10 test, DESIGN 4.1).
@@ -225,7 +225,8 @@ def findings(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def sensitivity_rows(
     rows: list[dict[str, Any]], sens: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    """Guarded FPR per claimed A/A cell, Holm per (method, family) as in the main analysis."""
+    """Units-guarded and product-rule FPR per claimed A/A cell, each Holm-adjusted per
+    (method, family) as in the main analysis."""
     by_key = {(r["method"], r["unit"], r["schedule"]): r for r in rows if r["hypothesis"] == "aa"}
     out = []
     for unit in sens:
@@ -237,6 +238,7 @@ def sensitivity_rows(
                 if r is None or r["family"] not in ("fpr_primary", "fpr_stress"):
                     continue
                 k, n = c["rejections_guarded"], c["n"]
+                kp = c["rejections_product"]
                 out.append({
                     "method": method, "unit": unit["unit"], "metric": r["metric"],
                     "n_max": r["n_max"], "pi": r["pi"], "schedule": sched, "family": r["family"],
@@ -245,14 +247,20 @@ def sensitivity_rows(
                     "rate_ci95": r["rate_ci95"], "verdict": r["verdict"],
                     "rejections_guarded": k, "rate_guarded": k / n,
                     "rate_guarded_ci95": _cp(k, n), "p_guarded": binom_sf_test(k, n, ALPHA),
+                    "product_min_total": unit["product_min_total"],
+                    "rejections_product": kp, "rate_product": kp / n,
+                    "rate_product_ci95": _cp(kp, n), "p_product": binom_sf_test(kp, n, ALPHA),
+                    "product_looks_share": c["product_looks_shown"] / (n * c["looks"]),
+                    "product_reps_share": c["product_reps_shown"] / n,
                 })  # fmt: skip
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for r in out:
         groups[(r["method"], r["family"])].append(r)
     for rs in groups.values():
-        for r, a in zip(rs, holm([r["p_guarded"] for r in rs]), strict=True):
-            r["holm_p_guarded"] = float(a)
-            r["verdict_guarded"] = "violation" if a < FWER else "not flagged"
+        for guard in ("guarded", "product"):
+            for r, a in zip(rs, holm([r[f"p_{guard}"] for r in rs]), strict=True):
+                r[f"holm_p_{guard}"] = float(a)
+                r[f"verdict_{guard}"] = "violation" if a < FWER else "not flagged"
     return out
 
 
@@ -625,10 +633,15 @@ def _findings_section(rows: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _has_product(method: str) -> bool:
+    """The product rule is GrowthBook's: the report shows it for the gbstats methods."""
+    return method.startswith("gbstats.")
+
+
 def _small_arm_section(sens_rows: list[dict[str, Any]]) -> list[str]:
     lines = [
         "",
-        f"## Sensitivity: rejections only where both arms hold >= {MIN_ARM} units",
+        f"## Sensitivity: minimum-size guards (arms >= {MIN_ARM} units; product rule)",
         "",
         "Many excesses arise at the first looks of small experiments. With 20% of traffic to",
         "B and N_max = 1,000, the first stream140 look has 6 users in A and 1 in B. spotify's",
@@ -636,45 +649,70 @@ def _small_arm_section(sens_rows: list[dict[str, Any]]) -> list[str]:
         "rest on the other arm alone, and it reports significance on 1 to 30 users in B;",
         "gbstats and the reference methods give no result for an arm with n <= 1, but a",
         "z-statistic on a few observations still rejects too often. The engines apply no",
-        "minimum. GrowthBook's product layer (not part of the audited library) has its own",
-        "rule: by default it hides a result until the larger arm's metric total reaches 150,",
-        "which counts neither users nor the smaller arm. The rows below recompute FPR counting",
-        f"only rejections at looks where both arms hold at least {MIN_ARM} units (same data,",
-        "same analysis, earlier results ignored), Holm-adjusted per method and family as in",
-        "the main analysis. This is a sensitivity analysis, not a claim about any product.",
+        "minimum. The rows below recompute FPR under two guards (same data, same analysis,",
+        "results at other looks ignored), each Holm-adjusted per method and family as in the",
+        "main analysis:",
+        "",
+        f"- **arms >= {MIN_ARM}** counts only rejections at looks where both arms hold at least",
+        f"  {MIN_ARM} units. A sensitivity analysis, not a model of any product.",
+        "- **product rule** is GrowthBook's default display rule (`hasEnoughData`, DESIGN 4.3):",
+        "  a result counts only at looks where both arms' metric totals are non-zero and the",
+        f"  larger arm's total is at least {PRODUCT_MIN_TOTAL}. The total is the number of",
+        "  conversions, the summed metric value, or a ratio metric's numerator total, so it",
+        "  counts neither users nor the smaller arm. It is GrowthBook's rule and is shown for",
+        "  the gbstats methods only; the rest of the product layer is not modelled. 'shown' is",
+        "  the share of A/A replicates in which the rule shows a result at any look: where it",
+        "  is low, a low rate means the product shows nothing, not that the test is calibrated.",
         "",
     ]
     if not sens_rows:
         return lines + ["Not computed for this run (`peekaudit sensitivity RUN_DIR` adds it)."]
     lines += [
         "| method | claimed A/A cells (primary + stress) | flagged (all looks) | "
-        f"flagged (arms >= {MIN_ARM}) |",
-        "|---|---|---|---|",
+        f"flagged (arms >= {MIN_ARM}) | flagged (product rule) |",
+        "|---|---|---|---|---|",
     ]
     by_m: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in sens_rows:
         by_m[r["method"]].append(r)
     for m in sorted(by_m, key=_order):
         rs = by_m[m]
+        product = (
+            str(sum(r["verdict_product"] == "violation" for r in rs)) if _has_product(m) else "-"
+        )
         lines.append(
             f"| {m} | {len(rs)} | {sum(r['verdict'] == 'violation' for r in rs)} | "
-            f"{sum(r['verdict_guarded'] == 'violation' for r in rs)} |"
+            f"{sum(r['verdict_guarded'] == 'violation' for r in rs)} | {product} |"
         )
     lines += [
         "",
-        "Cells flagged in the main analysis:",
+        "Cells flagged in the main analysis or under the product rule (**V** = flagged under",
+        "that guard):",
         "",
-        "| method | cell | FPR % all looks | FPR % arms >= 150 | looks kept | flagged |",
-        "|---|---|---|---|---|---|",
+        f"| method | cell | FPR % all looks | FPR % arms >= {MIN_ARM} | looks kept | "
+        "FPR % product rule | shown % |",
+        "|---|---|---|---|---|---|---|",
     ]
-    flagged = [r for r in sens_rows if r["verdict"] == "violation"]
+    flagged = [
+        r
+        for r in sens_rows
+        if r["verdict"] == "violation"
+        or (_has_product(r["method"]) and r["verdict_product"] == "violation")
+    ]
     flagged.sort(key=lambda r: (_order(r["method"]), -r["rate"]))
     for r in flagged:
+        product = "- | -"
+        if _has_product(r["method"]):
+            product = (
+                f"{_pct(r['rate_product'])} {_ci(r['rate_product_ci95'])}"
+                f"{' **V**' if r['verdict_product'] == 'violation' else ''} | "
+                f"{100 * r['product_reps_share']:.1f}"
+            )
         lines.append(
             f"| {r['method']} | {_cell_label(r)} | {_pct(r['rate'])} {_ci(r['rate_ci95'])} | "
-            f"{_pct(r['rate_guarded'])} {_ci(r['rate_guarded_ci95'])} | "
-            f"{r['guarded_looks']}/{r['looks']} | "
-            f"{'**V**' if r['verdict_guarded'] == 'violation' else 'no'} |"
+            f"{_pct(r['rate_guarded'])} {_ci(r['rate_guarded_ci95'])}"
+            f"{' **V**' if r['verdict_guarded'] == 'violation' else ''} | "
+            f"{r['guarded_looks']}/{r['looks']} | {product} |"
         )
     return lines
 
@@ -698,7 +736,7 @@ def _limitations_section(rows: list[dict[str, Any]]) -> list[str]:
         "  one arm account for most of several headline rates (see the sensitivity section).",
         "  They are real outputs of the engines on these inputs, not adapter errors (the",
         "  mirrors match the engines on them), but a product with a minimum sample size can",
-        "  hide some of them.",
+        "  hide some of them (GrowthBook's default rule is in the sensitivity section).",
         "- **Single-look failures are not sequential failures.** A spotify.gst violation at",
         "  `fixed1` is the single z-test at N_max with few events or heavy skew in the small arm",
         "  (for example 1% conversions with 200 users in B); the findings list labels them",
@@ -708,8 +746,10 @@ def _limitations_section(rows: list[dict[str, Any]]) -> list[str]:
         "  and on randomised grids (zero disagreements). The two identity gates are",
         "  self-consistency checks between code paths that share arithmetic, not independent",
         "  checks of engine correctness.",
-        "- **Scope.** Product-layer behaviour (minimum sample sizes, data-quality checks) is not",
-        "  audited. Results apply to the pinned engine versions and the simulated conditions.",
+        "- **Scope.** Product-layer behaviour is not audited. The one product rule applied here",
+        "  (GrowthBook's default minimum metric total, sensitivity section) is read from its",
+        "  source and not run; its other display rules and data-quality checks are not",
+        "  modelled. Results apply to the pinned engine versions and the simulated conditions.",
         "  Calibration findings describe statistical behaviour, not software defects.",
     ]
 

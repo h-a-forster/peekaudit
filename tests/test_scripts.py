@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -46,9 +48,62 @@ def test_gbstats_rare_conversion_repro_runs(capsys) -> None:  # type: ignore[no-
     assert "relative" in out and "absolute" in out
 
 
+def _main_style(real: Any) -> type:
+    """A test class with GrowthBook main's API (``([(a, b)], config)``, camelCase fields)
+    around the real 0.8.0 one."""
+
+    class MainStyle:
+        def __init__(self, stats: list[tuple[Any, Any]], config: Any = None) -> None:
+            ((a, b),) = stats
+            self.res = (real(a, b, config) if config is not None else real(a, b)).compute_result()
+
+        def compute_result(self) -> SimpleNamespace:
+            r = self.res
+            return SimpleNamespace(errorMessage=r.error_message, ci=r.ci, expected=r.expected,
+                                   pValue=r.p_value, chanceToWin=None)  # fmt: skip
+
+    return MainStyle
+
+
+def test_gbstats_scripts_give_the_same_output_on_growthbook_main_api(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    import gbstats.frequentist.tests as gt
+
+    def run() -> str:
+        _load("zero_count_example").gbstats()
+        _load("gbstats_rare_conversion_repro").main(["--reps", "40", "--looks", "5", "--n", "2000"])
+        return capsys.readouterr().out
+
+    pypi = run()
+    for name in ("TwoSidedTTest", "SequentialTwoSidedTTest"):
+        monkeypatch.setattr(gt, name, _main_style(getattr(gt, name)))
+    assert run() == pypi
+    assert "error = 'ZERO_NEGATIVE_VARIANCE'" in pypi and "relative" in pypi
+
+
 def test_spotify_single_unit_repro_reports_significance(capsys) -> None:  # type: ignore[no-untyped-def]
     mod = _load("spotify_single_unit_repro")
     mod.main()
     lines = capsys.readouterr().out.strip().splitlines()
     assert len(lines) == 4 and all("is_significant True" in ln for ln in lines)
     assert "CI [1.0000, 1.0000]" in lines[0]
+
+
+def test_product_rule_script_flags_any_count_that_differs_from_the_study() -> None:
+    mod = _load("product_rule_sensitivity")
+    summary = {
+        "cells": [{"method": "m", "unit": "u", "schedule": "s", "rejections": 5}],
+        "sensitivity_min_arm": [
+            {"method": "m", "unit": "u", "schedule": "s", "rejections_guarded": 3}
+        ],
+    }
+
+    def result(rejections: int, guarded: int) -> dict:  # type: ignore[type-arg]
+        cell = {"rejections": rejections, "rejections_guarded": guarded}
+        return {"unit": "u", "cells": {"m": {"s": cell}}}
+
+    ok = result(5, 3)
+    assert mod.check(ok, summary) == [] and ok["matches_run"]
+    assert mod.check(result(4, 3), summary) == ["u m s"]
+    assert mod.check(result(5, 2), summary) == ["u m s"]
+    missing = {"unit": "u", "cells": {"m": {"other": {"rejections": 5}}}}
+    assert mod.check(missing, summary) == ["u m other"] and not missing["matches_run"]

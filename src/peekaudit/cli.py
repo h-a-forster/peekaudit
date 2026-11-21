@@ -207,7 +207,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_report.set_defaults(func=_cmd_report)
 
     p_sens = sub.add_parser(
-        "sensitivity", help="FPR counting only looks where both arms reach a minimum size"
+        "sensitivity",
+        help="FPR counting only looks that pass a minimum-size guard (units per arm, and "
+        "GrowthBook's product rule)",
     )
     p_sens.add_argument("run_dir")
     p_sens.add_argument("--min-arm", type=int, default=150, help="minimum units per arm")

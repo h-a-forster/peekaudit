@@ -50,7 +50,7 @@ conformance check.
 | `src/peekaudit/methods/registry.py` | method names -> factories | done |
 | `src/peekaudit/verify.py` | mirror-vs-engine randomised grid and in-loop agreement | done |
 | `src/peekaudit/runner.py` | units, config validation, process pool, checkpoints, provenance, progress log | done |
-| `src/peekaudit/sensitivity.py` | FPR counting only looks with both arms >= 150 (checkpointed) | done |
+| `src/peekaudit/sensitivity.py` | FPR counting only looks with both arms >= 150, and under GrowthBook's product rule (DESIGN 4.3; checkpointed) | done |
 | `src/peekaudit/gst_reference.py` | spotify.gst vs rho = 2 and OBF reference GSTs on a run's A/A data (checkpointed) | done |
 | `src/peekaudit/compare.py` | cross-study cell-by-cell check (nesting-aware Fisher + Holm) | done |
 | `src/peekaudit/report.py` | tables, Holm families, gates, detection limit, findings, limitations, figures | done |
@@ -86,6 +86,7 @@ uv run peekaudit sensitivity runs/full --workers 3                            # 
 uv run peekaudit report runs/full --publish docs/results/full
 uv run peekaudit compare docs/results/quick docs/results/full --out docs/results/full/quick_vs_full
 uv run python scripts/gst_reference_comparison.py --run runs/full --out docs/results/full  # ~5 min, 3 workers
+uv run python scripts/product_rule_sensitivity.py --study full --workers 3  # gbstats product rule without runs/; ~40 min on a loaded machine
 ```
 
 Before a new long run, time a one-unit pilot and project the total. If it would overrun the
@@ -115,9 +116,10 @@ not be installed or run. Seeds are fixed, but numpy, scipy, pandas and the platf
 too: the summary's "Environment changes" says which, so check them before blaming the
 engine. `.github/workflows/living.yml` runs it weekly and opens (or comments on) one issue on
 exit 1; a manual run does so only with the `notify` input. GitHub disables the schedule after
-60 days without a commit: re-enable it in the Actions tab. Check a change against the study, then regenerate the baseline with
-`--update-baseline` (`--pin NAME==VERSION` rebuilds it for the audited versions). Bumping
-`GROWTHBOOK_COMMIT` or changing the battery needs a new baseline in the same commit.
+60 days without a commit: re-enable it in the Actions tab. The scheduled run of 2026-11-16 on
+Linux exited 0, so the Windows-made baseline reproduces there. Check a change against the
+study, then regenerate the baseline with `--update-baseline` (`--pin NAME==VERSION` rebuilds it
+for the audited versions). Bumping `GROWTHBOOK_COMMIT` or changing the battery needs a new baseline in the same commit.
 
 ## Key facts already established (with evidence)
 
@@ -142,9 +144,10 @@ exit 1; a manual run does so only with the `notify` input. GitHub disables the s
 - GrowthBook product defaults (`packages/shared/src/constants.ts`, commit de93c5d6e1):
   sequential off, tuning 5000, confidence level 0.95, min sample size 150 (product layer).
   The product compares 150 with the larger arm's metric total, not users per arm (main
-  c176516097, `hasEnoughData`); `peekaudit sensitivity` counts users, so it is not that rule.
+  c176516097, `hasEnoughData`; quoted at `c4cd05e0d7` in DESIGN 4.3). `peekaudit sensitivity`
+  reports both: a guard on users per arm and that product rule (`product` guard).
 
-## Status and next steps (2026-11-06)
+## Status and next steps (2026-11-21)
 
 - **Done (M0):** scaffold, `stats.py`, `gst.py`, engine environment tests, CLI `versions`,
   `scripts/reference_values.py`, DESIGN.md.
@@ -224,7 +227,13 @@ exit 1; a manual run does so only with the `notify` input. GitHub disables the s
   (still the latest PyPI releases; spotify main equals 4.1.0) and GrowthBook main
   830555b9c1: all still apply, results unchanged. Hygiene scan of tracked files and history:
   clean.
-- **Open work** lives in `backlog.md` (gitignored). The README installs from `main`, not `v0.1.1`: the tag lacks 2f2dd79
+- **Done (product rule, 2026-11-21):** `peekaudit sensitivity` also applies GrowthBook's
+  default product rule (DESIGN 4.3). `scripts/product_rule_sensitivity.py` computed it for the
+  published quick and full studies' gbstats cells without a rerun, and reproduced every
+  unguarded and units-guarded count of their `summary.json` (336 cells each, 0 mismatches):
+  `docs/results/{quick,full}/product_rule.md`. The generated `docs/results/*/REPORT.md`
+  files gain the column at the next run.
+- The README installs from `main`, not `v0.1.1`: the tag lacks 2f2dd79
   (mirrors on AVX-512 NumPy 1.26), so pin a tag only once one includes it.
 - **Deferred: variance reduction (CUPED).** Doing it robustly needs a pre-period covariate in
   `simulate.py` (per-arm sums of x, x^2 and xy, chunk-deterministic), a gbstats

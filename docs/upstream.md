@@ -14,6 +14,15 @@ The issue texts are in [upstream/](upstream/README.md); REPORT.md, "Engine behav
 | expectation | [#155](https://github.com/jakorostami/expectation/issues/155) | Proportion test raises while all observations are 0 or all 1; README import fails | 2026-11-09 | open | No reply |
 | spotify/confidence | [#110](https://github.com/spotify/confidence/issues/110#issuecomment-6833819535) (comment on an existing issue) | Bounds of earlier looks change after an overrun (behaviour 2), answering the question asked in #110 | 2026-11-12 | open | No reply |
 
+Note on #7649 (2026-11-21, not posted): under GrowthBook's default product rule (a result
+is shown once the larger arm's metric total reaches 150 and both are non-zero; DESIGN 4.3)
+the issue's lead case, 1% conversions with 20,000 users 50/50 and 140 looks (14.1%), is never
+displayed by the product: neither arm reaches 150 conversions. Across the nine 1% conversion
+cells the product-rule FPR is 0.0% to 1.4%. The excess remains for library users and for
+revenue metrics: lognormal revenue, 1,000 users, 20% to treatment, 140 looks is 16.7%
+unguarded and 12.6% [12.1, 13.1] under the product rule
+([product_rule.md](results/full/product_rule.md)). The rule leaves the revenue cells' excess in place.
+
 Not filed: behaviour 5 (spotify-confidence significance from a one-unit binary group) was
 dropped on 2026-11-12 as a degenerate input close to the open #118. spotify-confidence has
 had no release or commit since 4.1.0 (2026-02-26), and its maintainers have not replied on

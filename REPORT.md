@@ -34,6 +34,7 @@ listed under [Engine behaviours](#engine-behaviours), each with a standalone rep
 | engine checks in the loop | first 20 replicates per unit and schedule (spotify GST on 140 looks: 4) | 10 (2) |
 | sanity gates (DESIGN 5.3) | 40 of 40 pass | 40 of 40 pass |
 | sensitivity (both arms >= 150) | 28 A/A units, 5.7 min, 3 workers | 28 units, 1.6 min |
+| GrowthBook product rule (gbstats cells) | 28 A/A units, 38.7 min, 4 workers (loaded machine) | 28 units, 8.9 min, 3 workers |
 | like-for-like GST control | 24 A/A units (72 spotify GST cells), 5.2 min, 3 workers | not run |
 
 Versions (both studies): Python 3.11.9, gbstats 0.8.0, spotify-confidence 4.1.0, numpy
@@ -65,10 +66,15 @@ below count only rejections at looks where both arms hold at least 150 units (sa
 analysis; a sensitivity analysis, not a model of any product). GrowthBook's product layer,
 which is not audited, uses a different rule: by default it hides a result until the larger
 arm's metric total (conversions, or the summed metric value) reaches 150 and both arms'
-totals are non-zero, so it counts neither users nor the smaller arm. Rare conversions are a
-separate problem: with 1% conversions the arms are large but the events are few, so a guard
-on users does not remove the excess. GrowthBook's rule counts conversions and would treat
-these cells differently; it is not simulated here.
+totals are non-zero, so it counts neither users nor the smaller arm (source quoted in
+DESIGN 4.3). Every gbstats sequential cell is also given under that product rule, on the same
+data and analysis ([product_rule.md](docs/results/full/product_rule.md); quick:
+[docs/results/quick/product_rule.md](docs/results/quick/product_rule.md)). Rare conversions
+are a separate problem: with 1% conversions the arms are large but the events are few, so a
+guard on users does not remove the excess. The product rule does: the library violates, and
+the product's default rule removes the excess for rare conversions, mostly because the
+product shows no result in those cells. It does not remove it for revenue, whose summed
+value passes 150 within a few users.
 
 ### gbstats 0.8.0, sequential test (asymptotic confidence sequence)
 
@@ -85,18 +91,26 @@ no minimum sample size or tail condition.
     9.0% [8.6, 9.4]. Here the arms are large and the excess comes from skew.
   - 1% conversions: from 6.3% [6.0, 6.7] (N_max = 20,000, 50/50, daily looks) to 14.1%
     [13.7, 14.6] (same, 140 looks). The guard on users changes none of them.
-  - Guarded, 10 of 96 primary cells still violate (the nine 1% conversion cells and
-    lognormal at N_max = 20,000); stress family guarded: 3 of 16.
+  - Under the product rule the nine 1% conversion cells fall to 0.0% to 1.4%. The product
+    shows a result at any look in 0% (N_max = 1,000; N_max = 20,000 with 50/50 and 14 or 140
+    looks) to 100% (overrun, 20% to B) of replicates, so a low rate there mostly means
+    "nothing shown", not a calibrated test. Lognormal keeps its excess: 12.6% [12.1, 13.1]
+    (N_max = 1,000, 20% to B, 140 looks) and 11.9% [11.5, 12.4] (N_max = 20,000).
+  - Violating primary cells: 14 of 96; guarded 10 of 96 (the nine 1% conversion cells and
+    lognormal at N_max = 20,000); product rule 5 of 96 (four lognormal cells with 20% to B
+    and the Pareto tail-2.5 cell). Stress family: 6 of 16; guarded 3; product rule 6.
   - Stress (Pareto tail 1.5): up to 14.3% [13.8, 14.8] (N_max = 20,000, 20% to B, 140 looks).
 - **Absolute effect:** no violation in the primary family (0 of 96). One stress cell
   violates: 5.7% [5.3, 6.0] (Pareto tail 1.5, N_max = 20,000, 20% to B, 140 looks; guarded
-  5.5% [5.2, 5.9]). The relative-scale excesses on 1% conversions therefore come with the
+  5.5% [5.2, 5.9]; product rule unchanged). Product rule, primary: 0 of 96. The relative-scale excesses on 1% conversions therefore come with the
   relative (delta-method) interval, not with the confidence-sequence boundary as such.
 - **N* tuned to the planned size:** worse on small experiments: 22 of 96 primary cells, up
   to 37.2% [36.6, 37.9] (lognormal, N_max = 1,000, 20% to B, 140 looks), where 98% of false
   positives start with fewer than 150 users in an arm; guarded 5.7% [5.3, 6.0], still a
   violation. Guarded, 9 of 96 primary cells violate (7 with 1% conversions, 2 lognormal at
-  N_max = 1,000 with 20% to B). Stress family: 8 of 16 (guarded 5). One coverage violation:
+  N_max = 1,000 with 20% to B); product rule 9 of 96 (six lognormal, three Pareto tail-2.5,
+  all at N_max = 1,000; worst 27.3% [26.7, 27.9]). Stress family: 8 of 16 (guarded 5, product
+  rule 8). One coverage violation:
   94.0% [93.5, 94.5] (lognormal, N_max = 1,000, 20% to B, 140 looks).
 - Coverage at stopping is consistent with 95% in all 96 claimed A/B cells for the default
   relative and the absolute variants.
@@ -205,7 +219,9 @@ example, gbstats sequential, lognormal, N_max = 1,000, 20% to B, 140 looks: quic
 ## Engine behaviours
 
 Each item has a standalone reproduction that imports only the engine (plus numpy, scipy and
-pandas), so it cannot come from peekaudit's adapters. Behaviours 1 to 4 and the overrun
+pandas), so it cannot come from peekaudit's adapters. The two gbstats scripts carry a
+few-line bridge between 0.8.0's and GrowthBook main's call signature and field names:
+written to run on both; checked on 0.8.0 and against a stand-in for main's API. Behaviours 1 to 4 and the overrun
 comment were reported upstream; [docs/upstream.md](docs/upstream.md) lists the issues and
 their state. The issue texts are in [docs/upstream/](docs/upstream/README.md).
 
@@ -271,7 +287,9 @@ mirrors. Scripts, cell records and tables:
 
 - Results apply to gbstats 0.8.0 and spotify-confidence 4.1.0 as published on PyPI and to
   the simulated conditions. GrowthBook's hosted code is newer than the PyPI release.
-- Product-layer behaviour (minimum sample sizes, data-quality checks) is not audited.
+- Product-layer behaviour is not audited. GrowthBook's default minimum metric total is
+  applied to the gbstats cells as read from its source (not run); its other display rules
+  (minimum percent change), p-value adjustments and data-quality checks are not modelled.
 - 140 looks understate truly continuous monitoring; more looks can only add rejections.
 - Excesses below about 5.5% FPR (or coverage above about 94.5%) can go undetected.
 - Engine rates come from mirrors verified on a subsample of replicates and on randomised

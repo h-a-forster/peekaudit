@@ -47,11 +47,13 @@ size a cell can flag an FPR of about 5.5% or more.
 small experiments, where one arm holds a handful of users (with N = 1,000 and 20% of traffic
 to B, the first of 140 looks has 6 users in A and 1 in B). The engine libraries apply no
 minimum sample size. The report therefore also gives each sequential cell's FPR counting
-only rejections at looks where both arms hold at least 150 units ("guarded"). Rare
-conversions are a separate problem: with 1% conversions the arms are large but the events
-are few, so a guard on users does not remove the excess. GrowthBook's product applies a
-different rule, on metric totals (see the [report](REPORT.md#headline-results-full-study));
-it is not audited here.
+only rejections at looks where both arms hold at least 150 units ("guarded"). GrowthBook's
+product applies a different default rule: it shows a result only once the larger arm's
+metric total (conversions, or summed revenue) reaches 150 and both totals are non-zero. The
+gbstats rates are also given under that product rule ([product_rule.md](docs/results/full/product_rule.md), same data and analysis).
+In short: the library violates; the product's default rule removes the excess for rare
+conversions, mostly by showing no result at all, but not for revenue, whose total passes
+150 within a few users.
 
 - **gbstats sequential test, default settings (relative effect):** holds 5% on normal data,
   10% conversions and the ratio metric. It violates in 14 of 96 claimed cells: lognormal
@@ -59,12 +61,17 @@ it is not audited here.
   Lognormal at N = 1,000 with 140 looks gives 16.7% [16.2, 17.2], 93% of it from looks with
   fewer than 150 users in an arm (guarded 3.7% [3.5, 4.0]); at N = 20,000 it is 11.9%
   [11.5, 12.4], guarded still 9.0% [8.6, 9.4]. 1% conversions give 6.3% to 14.1%, unchanged
-  by the guard. Guarded, 10 of 96 cells still violate. Infinite-variance stress family
+  by the guard on users; under the product rule they fall to 0.0% to 1.4%, because the product
+  shows these cells late or never (with 10,000 users per arm, 1% conversions never reach 150
+  in either arm). Lognormal revenue keeps its excess under the product rule: 12.6% [12.1, 13.1]
+  at N = 1,000 and 11.9% at N = 20,000. Violating cells: 14 of 96; guarded 10 of 96; product
+  rule 5 of 96 (four lognormal, one Pareto tail-2.5). Infinite-variance stress family
   (Pareto tail 1.5): 6 of 16, up to 14.3% [13.8, 14.8]. On the absolute scale: 0 of 96, and
   one stress cell, 5.7% [5.3, 6.0].
 - **gbstats with N* tuned to the planned size:** worse on small experiments, 22 of 96 cells,
   up to 37.2% [36.6, 37.9] (lognormal, N = 1,000, 20% to B, 140 looks; guarded 5.7%
-  [5.3, 6.0]). Guarded, 9 of 96 still violate, 7 of them with 1% conversions.
+  [5.3, 6.0]; product rule 27.3% [26.7, 27.9]). Guarded, 9 of 96 still violate, 7 of them
+  with 1% conversions; under the product rule 9 of 96, all lognormal or Pareto revenue.
 - **spotify-confidence group sequential test:** violates in 21 of 60 claimed cells, all but
   one with 20% of traffic to B. Three are single-look failures of the z-test at N = 1,000
   with 200 users in B (1% conversions 13.3% [12.9, 13.8], lognormal 7.1%, Pareto 6.1%). The
@@ -156,7 +163,7 @@ Run and report the study:
 ```sh
 uv run python scripts/run_study.py --config quick --out runs/quick --workers 3   # ~50 min
 uv run peekaudit status runs/quick
-uv run peekaudit sensitivity runs/quick --workers 3   # guarded FPR (both arms >= 150), ~2 min
+uv run peekaudit sensitivity runs/quick --workers 3   # FPR with both arms >= 150 and under GrowthBook's product rule, ~2 min
 uv run peekaudit report runs/quick --publish docs/results/quick
 ```
 
@@ -165,7 +172,8 @@ where it stopped; the wrapper retries up to three times. `--config smoke` takes 
 20 minutes on 4 workers, or about 2 minutes with `--units 'normal-n1000-b50-*'` (2 units);
 `--config full` (20,000 / 10,000 replicates) took 53 minutes of wall time on 4
 workers (212 CPU-minutes); `--units 'normal-*'` and similar globs split it into shorter
-sessions writing to the same folder. `peekaudit compare SMALL LARGE --out STEM` cross-checks
+sessions writing to the same folder. Without a run folder, `scripts/product_rule_sensitivity.py --study full` recomputes the
+gbstats product-rule rates of a published study and checks them against its `summary.json`. `peekaudit compare SMALL LARGE --out STEM` cross-checks
 two published studies cell by cell. A resume keeps finished units even if the code changed since; `run` and `status`
 warn when that happens, the report lists every git SHA it finds, and `--force` recomputes.
 

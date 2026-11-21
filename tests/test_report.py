@@ -85,7 +85,7 @@ def test_report_states_limits_findings_and_deviations(run_dir: Path) -> None:
         "## Findings (every violation)",
         "## Limitations",
         "## Deviations from the design",
-        "## Sensitivity: rejections only where both arms hold >= 150 units",
+        "## Sensitivity: minimum-size guards (arms >= 150 units; product rule)",
     ):
         assert heading in text
     assert "PyPI" in text and "stream140 understates continuous monitoring" in text

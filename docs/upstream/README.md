@@ -8,7 +8,9 @@ current state. The single-unit binary-arm draft was not filed. All five were las
 apply; the gbstats rare-event result is also identical on GrowthBook main (830555b9c1).
 Each engine-behaviour draft has a standalone reproduction in `scripts/` that imports only
 the engine (plus numpy, scipy and pandas), so the behaviour cannot come from peekaudit's
-adapters.
+adapters. Since 2026-11-21 the gbstats scripts carry a few-line bridge between 0.8.0's and
+GrowthBook main's call signature: written to run on both; checked on 0.8.0 and against a
+stand-in for main's API. The snippet in the filed issue is the 0.8.0-only version.
 
 | Draft | Engine | Kind | Reproduction |
 |---|---|---|---|
