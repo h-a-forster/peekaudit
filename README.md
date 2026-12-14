@@ -3,137 +3,102 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
-Do open-source A/B testing engines keep their sequential-testing promises?
+**Do open-source A/B testing engines keep their sequential-testing guarantees?**
 
-Experimentation platforms say you can check results as often as you like. peekaudit tests
-that claim against the shipped engine code by simulation: thousands of A/A and A/B
-experiments, peeked daily or near-continuously. The data include skewed and heavy-tailed
-revenue, rare conversions, a ratio metric, unequal allocation, small samples, and runs past
-the planned sample size. For every method, metric and look schedule it reports:
+Experimentation platforms promise that sequential tests let you peek at results as often as you like without inflating false positives. **peekaudit** puts that claim to the test against shipped open-source engine code under realistic conditions that vendor benchmarks often omit: skewed and heavy-tailed revenue, rare conversions, ratio metrics, unequal traffic splits, small sample sizes, dense look schedules, and runs past the planned sample size.
 
-- the realised false-positive rate (nominal 5%),
-- coverage of the reported interval at the stopping time,
-- power and expected sample size at stopping,
+For every method, metric, and look schedule, peekaudit reports:
+- **Realised false-positive rate (FPR)** under A/A (nominal 5%),
+- **Coverage at the stopping time** under A/B (nominal 95%),
+- **Power, Type S error, and expected stopping sample size**,
 
-with exact Clopper-Pearson intervals and Holm control across cells. It also ships a
-conformance check that any sequential A/B method can run in its own test suite.
+with exact Clopper-Pearson intervals, Holm family-wise error control (FWER 0.05), and zero-mismatch engine verification. It also ships a reusable conformance battery (`peekaudit conform`) that any sequential A/B method can run in CI.
 
-Engines audited (imported from PyPI, never vendored):
+---
 
-| Engine | Version | Licence | Methods |
-|---|---|---|---|
-| [gbstats](https://pypi.org/project/gbstats/) (GrowthBook) | 0.8.0 | MIT | asymptotic confidence sequences (relative and absolute); t-test; Bayesian chance to win |
-| [spotify-confidence](https://pypi.org/project/spotify-confidence/) | 4.1.0 | Apache-2.0 | group sequential z-test; fixed-horizon z-test |
+## Headline Results (Full Study)
 
-Reference implementations for comparison: naive peeked z-test, mSPRT (Johari et al.),
-asymptotic confidence sequences (Waudby-Smith et al.) and a Lan-DeMets O'Brien-Fleming
-group sequential test. The group sequential solver reproduces published tables (Armitage
-et al. 1969; Jennison and Turnbull 2000).
+**Study scale:** 52 scenario units × 11 methods × 4 look schedules (**2,224 cells**), **20,000 A/A** and **10,000 A/B** replicates per unit, **0 failed units**, **40/40 sanity gates passing**, and **1,126,400 in-loop engine checks with 0 mismatches**. At this sample size, the Holm-adjusted one-sided binomial test flags primary-cell excesses of **≥ 5.50–5.52% FPR** (detection limit). Full narrative: [REPORT.md](REPORT.md); every cell: [docs/results/full/REPORT.md](docs/results/full/REPORT.md) and [summary.json](docs/results/full/summary.json).
 
-Every engine result in the study comes from a vectorised mirror of the engine's arithmetic.
-The mirrors are checked against real engine calls inside the run and on randomised grids
-that include degenerate inputs; in the published runs there were zero disagreements.
+![peekaudit full study headline false-positive rate audit](docs/results/full/headline_audit.png)
 
-## Results (full study)
+### Claimed Sequential Methods at a Glance
 
-52 scenario units x 11 methods x 4 look schedules (2,224 cells), 20,000 A/A and 10,000 A/B
-replicates per unit, 0 failed units, all 40 sanity gates passing. Summary and discussion:
-[REPORT.md](REPORT.md). Every cell: [docs/results/full/REPORT.md](docs/results/full/REPORT.md)
-and [docs/results/full/summary.json](docs/results/full/summary.json). Rates are FPR with
-95% Clopper-Pearson intervals; "violates" means FPR > 5% after Holm adjustment. At this
-size a cell can flag an FPR of about 5.5% or more.
+| Method | Claimed regime | Primary FPR violations (all looks) | Arms ≥ 150 users | Product rule\* | Stress (`pareto_a15`) | A/B coverage violations | Worst primary FPR [95% CI] |
+|---|---|---:|---:|---:|---:|---:|---|
+| `gbstats.seq.rel` (N\* = 5,000) | Anytime | **14 / 96** | 10 / 96 | 5 / 96 | 6 / 16 | 0 / 96 | 16.7% [16.2, 17.2] (`lognorm`, N=1k, 20% B, `stream140`) |
+| `gbstats.seq.rel.tuned` (N\* = N_max) | Anytime | **22 / 96** | 9 / 96 | 9 / 96 | 8 / 16 | 1 / 96 | 37.2% [36.6, 37.9] (`lognorm`, N=1k, 20% B, `stream140`) |
+| `gbstats.seq.abs` (N\* = 5,000) | Anytime | **0 / 96** | 0 / 96 | 0 / 96 | 1 / 16 | 0 / 96 | 5.3% [4.9, 5.6] (`bern_p01`, N=20k, 20% B, `stream140`, consistent) |
+| `spotify.gst` (power ρ = 2) | Planned (≤ N_max) | **21 / 60** | 14 / 60 | — | 6 / 12 | 8 / 60 | 20.5% [19.9, 21.1] (`bern_p01`, N=1k, 20% B, `daily14`) |
+| `ref.acs` (N\* = N_max) | Anytime | **3 / 96** | 1 / 96 | — | 0 / 16 | 0 / 96 | 8.9% [8.6, 9.3] (`bern_p01`, N=1k, 20% B, `overrun21`) |
+| `ref.msprt` | Anytime | **11 / 96** | 4 / 96 | — | 1 / 16 | 0 / 96 | 13.5% [13.0, 14.0] (`bern_p10`, N=1k, 20% B, `stream140`) |
+| `ref.gst_obf` (LD OBF) | Planned (≤ N_max) | **17 / 72** | 17 / 72 | — | 6 / 12 | 5 / 72 | 19.7% [19.1, 20.2] (`bern_p01`, N=1k, 20% B, `daily14`) |
 
-**Where the excesses come from.** Many of the largest rates arise at the first looks of
-small experiments, where one arm holds a handful of users (with N = 1,000 and 20% of traffic
-to B, the first of 140 looks has 6 users in A and 1 in B). The engine libraries apply no
-minimum sample size. The report therefore also gives each sequential cell's FPR counting
-only rejections at looks where both arms hold at least 150 units ("guarded"). GrowthBook's
-product applies a different default rule: it shows a result only once the larger arm's
-metric total (conversions, or summed revenue) reaches 150 and both totals are non-zero. The
-gbstats rates are also given under that product rule ([product_rule.md](docs/results/full/product_rule.md), same data and analysis).
-In short: the library violates; the product's default rule removes the excess for rare
-conversions, mostly by showing no result at all, but not for revenue, whose total passes
-150 within a few users.
+*\*GrowthBook's default product rule (`hasEnoughData`) shows a result only once both arms' metric totals are non-zero and the larger arm's total (conversions or summed revenue) reaches 150. It is applied analytically to the gbstats cells on the same simulated data ([product_rule.md](docs/results/full/product_rule.md)).*
 
-- **gbstats sequential test, default settings (relative effect):** holds 5% on normal data,
-  10% conversions and the ratio metric. It violates in 14 of 96 claimed cells: lognormal
-  revenue with a 20% treatment arm, 1% conversions, and one Pareto tail-2.5 cell (5.6%).
-  Lognormal at N = 1,000 with 140 looks gives 16.7% [16.2, 17.2], 93% of it from looks with
-  fewer than 150 users in an arm (guarded 3.7% [3.5, 4.0]); at N = 20,000 it is 11.9%
-  [11.5, 12.4], guarded still 9.0% [8.6, 9.4]. 1% conversions give 6.3% to 14.1%, unchanged
-  by the guard on users; under the product rule they fall to 0.0% to 1.4%, because the product
-  shows these cells late or never (with 10,000 users per arm, 1% conversions never reach 150
-  in either arm). Lognormal revenue keeps its excess under the product rule: 12.6% [12.1, 13.1]
-  at N = 1,000 and 11.9% at N = 20,000. Violating cells: 14 of 96; guarded 10 of 96; product
-  rule 5 of 96 (four lognormal, one Pareto tail-2.5). Infinite-variance stress family
-  (Pareto tail 1.5): 6 of 16, up to 14.3% [13.8, 14.8]. On the absolute scale: 0 of 96, and
-  one stress cell, 5.7% [5.3, 6.0].
-- **gbstats with N* tuned to the planned size:** worse on small experiments, 22 of 96 cells,
-  up to 37.2% [36.6, 37.9] (lognormal, N = 1,000, 20% to B, 140 looks; guarded 5.7%
-  [5.3, 6.0]; product rule 27.3% [26.7, 27.9]). Guarded, 9 of 96 still violate, 7 of them
-  with 1% conversions; under the product rule 9 of 96, all lognormal or Pareto revenue.
-- **spotify-confidence group sequential test:** violates in 21 of 60 claimed cells, all but
-  one with 20% of traffic to B. Three are single-look failures of the z-test at N = 1,000
-  with 200 users in B (1% conversions 13.3% [12.9, 13.8], lognormal 7.1%, Pareto 6.1%). The
-  largest sequential excesses are 20.5% [19.9, 21.1] (1% conversions, daily looks; guarded
-  16.8%) and 20.4% [19.8, 20.9] (10% conversions, 140 looks; 44% of the false positives at
-  the first look, guarded 5.1% [4.8, 5.4]). Guarded, 14 of 60 still violate. A reference
-  GST with spotify's own spending function (power family, rho = 2) and sample variances
-  violates in exactly the same 21 cells, so these excesses are how a z-based group
-  sequential test behaves on small, skewed or rare-event arms. The exception is one-unit
-  binary arms: spotify's variance p(1 - p) is 0 for a single user, and it reports
-  significance there (SE 0, p = 0), where the reference gives no result. That accounts for
-  about half of the 20.4% cell (reference: 11.5% [11.0, 11.9];
-  [gst_reference.md](docs/results/full/gst_reference.md)). Past the planned sample size it reaches 8.2% [7.8, 8.5] on normal
-  data (informational: the library makes no claim there).
-- **Peeking at fixed-horizon tests** inflates FPR to 21-22% with 14 daily looks and about 40%
-  with 140 looks at N = 20,000, matching the exact values (22.0% and 39.9%); at N = 1,000,
-  23-24% (daily) and 46% (140 looks), above the exact values because the early looks are
-  tiny. The gbstats Bayesian "chance to win >= 95%" rule is exactly a two-sided 10%
-  z-test and reaches 37-39% when peeked daily.
+### Key Findings
 
-**Cross-check with the quick study** (4,000 / 2,000 replicates, published in
-[docs/results/quick/](docs/results/quick/REPORT.md)). The quick replicates are the first
-replicates of the full study (same seeds), so `peekaudit compare` tests each quick rate
-against the full study's other 16,000 replicates: 0 of 2,224 cells differ after Holm, for
-FPR/power and for coverage. All 132 quick violations are confirmed. 43 cells that were
-consistent in quick are flagged in full, each within the quick 95% interval and none above
-6.7% FPR: small excesses the larger study can detect. See
-[docs/results/full/quick_vs_full.md](docs/results/full/quick_vs_full.md).
+- **Where the excesses come from:** Many of the largest false-positive spikes occur at the earliest looks of small, imbalanced experiments (at N_max = 1,000 with 20% to B, the first of 140 looks has 6 users in A and 1 in B). The shipped engine libraries apply no minimum sample size. Applying a per-arm guard of ≥ 150 users removes most tiny-arm spikes, but does **not** eliminate skew-driven or rare-event excesses. GrowthBook's product rule removes rare-conversion excesses mostly by showing no result at all, while leaving skewed revenue excesses in place (summed revenue passes 150 within a few users).
+- **gbstats 0.8.0 sequential (relative, default N\* = 5,000):** Holds 5% on normal data, 10% conversions, and the ratio metric, and has 0/96 A/B coverage violations. Violates in **14 of 96** primary cells: lognormal revenue with 20% to B (16.7% [16.2, 17.2] at N = 1,000, `stream140`, 93% from arms < 150, guarded 3.7% [3.5, 4.0], product rule **12.6% [12.1, 13.1]**; at N = 20,000: 11.9% [11.5, 12.4], guarded 9.0% [8.6, 9.4], product rule 11.9%), 1% conversions (6.3% to 14.1%, unchanged by the users guard; 0.0% to 1.4% under the product rule because 50/50 at N = 20,000 never reaches 150 conversions in either arm), and one Pareto α = 2.5 cell (5.6% [5.3, 5.9]). Stress (`pareto_a15`): 6/16, up to 14.3% [13.8, 14.8].
+- **gbstats 0.8.0 sequential (absolute, N\* = 5,000):** **0 of 96** primary violations (and 0/96 under the product rule), and only 1 of 16 stress cells (5.7% [5.3, 6.0]). The relative-scale rare-conversion inflation comes from the delta-method relative variance, not the confidence-sequence boundary itself.
+- **gbstats 0.8.0 sequential (relative, N\* = N_max):** Worse on small experiments — **22 of 96** primary cells, reaching **37.2% [36.6, 37.9]** on lognormal at N = 1,000, 20% to B, `stream140` (guarded 5.7% [5.3, 6.0]; product rule 27.3% [26.7, 27.9]), plus 1 coverage violation (94.0% [93.5, 94.5]). Guarded: 9/96 (7 with 1% conversions); product rule: 9/96 (all lognormal or Pareto revenue).
+- **spotify-confidence 4.1.0 group sequential test (power family, ρ = 2):** Violates in **21 of 60** claimed primary cells (all but one with 20% to B; guarded: 14/60) and 8/60 coverage cells (worst 81.7% [80.9, 82.4]). Three primary violations are single-look z-test failures at N = 1,000 with 200 users in B (1% conversions 13.3% [12.9, 13.8], lognormal 7.1%, Pareto α = 2.5 6.1%). Largest sequential excesses: **20.5% [19.9, 21.1]** (1% conversions, `daily14`; guarded 16.8%) and **20.4% [19.8, 20.9]** (10% conversions, `stream140`; 44% at look 1, guarded 5.1% [4.8, 5.4]). A like-for-like reference GST with spotify's own ρ = 2 spending and `n - 1` variances (`ref.gst_pow2`) violates in the exact same 21 cells, except on one-unit binary arms where spotify's `p(1 - p)` variance is 0 and reports significance (SE = 0, p = 0), accounting for about half of the 20.4% cell (reference: **11.5% [11.0, 11.9]**; [gst_reference.md](docs/results/full/gst_reference.md)). Past N_max (`overrun21`, outside claim): up to **8.2% [7.8, 8.5]** on normal data.
+- **Fixed-horizon peeking & Bayesian controls (informational):** Peeking at fixed-horizon z/t-tests inflates FPR to 21–22% (`daily14`) and ~40% (`stream140`) at N = 20,000 — matching exact crossing probabilities (22.0% and 39.9%) — and 23–24% / 46% at N = 1,000. GrowthBook's Bayesian "chance to win ≥ 95%" with the default improper prior is algebraically a two-sided 10% relative z-test (single-look FPR 9.8% on normal data) and reaches 37–39% when peeked daily.
+- **Cross-check with the quick study:** Comparing the nested 4,000-replicate quick study ([docs/results/quick/REPORT.md](docs/results/quick/REPORT.md)) against the full study's remaining 16,000 independent replicates via `peekaudit compare` finds **0 of 2,224** cells differing after Holm for either FPR/power or coverage. All 132 quick violations are confirmed; 43 borderline cells (all ≤ 6.7% FPR, inside the quick 95% CI) become detectable at the full study's tighter limit ([quick_vs_full.md](docs/results/full/quick_vs_full.md)).
 
-Engine rates come from vectorised mirrors of the engines' arithmetic, checked against
-the real engines on 1,126,400 replicate-looks inside the run and on randomised grids with degenerate inputs:
-zero disagreements. The report lists every finding with its Holm-adjusted p-value, the
-detection limit per method, the deviations from the design and the limitations, in
-particular that gbstats 0.8.0 on PyPI is older than the code GrowthBook runs today and that
-140 looks understate the error of truly continuous monitoring.
+### Power vs. Expected Stopping Sample Size
+
+Under A/B effects calibrated so a fixed-horizon two-sided z-test achieves 80% power at N_max, group sequential tests retain ~75–88% power while stopping at 64–78% of N_max, whereas anytime-valid confidence sequences pay a substantial power penalty (~40–64% on well-behaved metrics, dropping to 12–28% on heavy-tailed revenue):
+
+![Power vs mean stopping sample size for claimed sequential methods](docs/results/full/power_vs_stopping_n.png)
+
+**Full faceted A/A FPR figures (all 11 methods × 7 metrics × 4 schedules):**
+[N_max = 1,000, 50/50](docs/results/full/fpr_n1000_b50.png) ·
+[N_max = 1,000, 20% B](docs/results/full/fpr_n1000_b20.png) ·
+[N_max = 20,000, 50/50](docs/results/full/fpr_n20000_b50.png) ·
+[N_max = 20,000, 20% B](docs/results/full/fpr_n20000_b20.png)
+
+---
+
+## Experimental Setup
+
+| Dimension | Specification |
+|---|---|
+| **Audited engines** *(imported from PyPI, never vendored)* | [`gbstats` 0.8.0](https://pypi.org/project/gbstats/) (MIT): sequential ACS (`rel`, `rel.tuned`, `abs`), Welch t-test, Bayesian chance-to-win.<br>[`spotify-confidence` 4.1.0](https://pypi.org/project/spotify-confidence/) (Apache-2.0): group sequential z-test (power ρ = 2), fixed-horizon z-test. |
+| **Reference methods** | Naive peeked z-test, normal-mixture mSPRT (Johari et al.), asymptotic CS (Waudby-Smith et al.), Lan-DeMets O'Brien-Fleming GST (plus ρ = 2 control `ref.gst_pow2`). The GST solver reproduces Armitage et al. (1969) and Jennison & Turnbull (2000). |
+| **Metrics (7)** | `normal` N(1, 1), `bern_p10` (10%), `bern_p01` (1%), `lognorm` (σ = 1.5, skew 33.5), `pareto_a25` (α = 2.5, finite variance), `pareto_a15` (α = 1.5, infinite-variance stress family, A/A only), `ratio` (clicks / sessions). |
+| **Sample sizes & splits** | Planned N_max ∈ {1,000, 20,000}; treatment share π ∈ {50%, 20%}; deterministic round-half-up arm counts. |
+| **Look schedules (4)** | `fixed1` (1 look at N_max), `daily14` (14 equal looks to N_max), `stream140` (140 looks to N_max), `overrun21` (21 looks to 1.5 × N_max). |
+| **Engine mirror verification** | Vectorised mirrors match real engine calls with **0 mismatches** on 1,126,400 in-loop replicate-looks and on randomised grids with degenerate inputs ([verify.json](docs/results/verify.json)). |
+
+Full mathematical specifications, validation gates, and recorded design deviations: [docs/DESIGN.md](docs/DESIGN.md).
+
+---
 
 ## Install
 
-You need [uv](https://docs.astral.sh/uv/). peekaudit is distributed from git only.
+Requires [uv](https://docs.astral.sh/uv/). peekaudit is distributed from git:
 
 ```sh
-# as a tool, from git main, which has fixes made after v0.1.1; --python 3.11 is required
+# Install as a CLI tool from git main (--python 3.11 satisfies gbstats 0.8.0's numpy/pandas pins)
 uv tool install --python 3.11 "peekaudit[engines] @ git+https://github.com/h-a-forster/peekaudit"
 
-# or for development (canonical study environment: Python 3.11)
+# Or clone for development (canonical study environment: Python 3.11)
 git clone https://github.com/h-a-forster/peekaudit
 cd peekaudit
 uv sync --locked
 uv run peekaudit versions
 ```
 
-Python 3.11 satisfies gbstats 0.8.0's own pins (numpy<2, pandas<2). On Python 3.12+ the uv
-project lifts those pins (gbstats' test suite passes on numpy 2 / pandas 2), but only inside
-a checkout (`uv sync`, `uv run`): `uv tool install` and `pip install` ignore the project's
-`[tool.uv] override-dependencies`. With the `engines` extra on 3.12+ they try to build
-pandas 1.5.3 from source and fail, so pass `--python 3.11` (as above), or supply the same
-overrides yourself (`uv tool install --overrides overrides.txt ...` with the four lines from
-`pyproject.toml`).
+Python 3.11 satisfies `gbstats` 0.8.0's declared pins (`numpy<2`, `pandas<2`). Inside a checkout on Python 3.12+, `[tool.uv] override-dependencies` in [pyproject.toml](pyproject.toml) lifts those caps cleanly (`gbstats`' own test suite passes on NumPy 2 / pandas 2). Because `uv tool install` and `pip install` ignore project-level overrides, pass `--python 3.11` as shown above (or supply `--overrides` with the four override lines from `pyproject.toml`).
 
-## Quick start
+---
 
-Check a method against the conformance battery (under a minute):
+## Quick Start
+
+### Run the Conformance Check (CLI or Python)
+
+Check any registered or custom method against the built-in batteries (`smoke`, `quick`, `standard`; exit code `0` = pass, `1` = violation, `2` = error):
 
 ```console
 $ uv run peekaudit conform --method ref.gst_obf --battery smoke
@@ -142,8 +107,7 @@ ref.gst_obf on battery 'smoke': PASS (0 of 2 cells violate FPR <= 0.05; cells ca
   bern_p10-n2000-b50-aa    daily14    FPR  4.50% [3.30, 5.98]  Holm p 1
 ```
 
-Exit code 0 means pass, 1 a violation, 2 a usage error. Batteries are `smoke`, `quick` and
-`standard`. Your own method can be tested from Python:
+Audit your own sequential method directly from pytest:
 
 ```python
 from peekaudit.conformance import BATTERIES, assert_conforms
@@ -151,72 +115,60 @@ from peekaudit.methods import ScalarMethod
 
 
 def decide(n_a, sum_a, sumsq_a, n_b, sum_b, sumsq_b):
-    """Called at every look; return (sign or 0, ci_lower, ci_upper), or None for no result."""
+    """Called at every look; return (-1 | 0 | +1, ci_lower, ci_upper), or None for no result."""
     ...
 
 
 assert_conforms(ScalarMethod("my.method", decide), BATTERIES["smoke"])
 ```
 
-Run and report the study:
+### Reproduce and Report a Study
 
 ```sh
 uv run python scripts/run_study.py --config quick --out runs/quick --workers 3   # ~50 min
 uv run peekaudit status runs/quick
-uv run peekaudit sensitivity runs/quick --workers 3   # FPR with both arms >= 150 and under GrowthBook's product rule, ~2 min
+uv run peekaudit sensitivity runs/quick --workers 3   # arms >= 150 & GrowthBook product rule, ~2 min
 uv run peekaudit report runs/quick --publish docs/results/quick
 ```
 
-The run checkpoints one JSON file per unit, logs to `runs/quick/progress.log`, and resumes
-where it stopped; the wrapper retries up to three times. `--config smoke` takes about
-20 minutes on 4 workers, or about 2 minutes with `--units 'normal-n1000-b50-*'` (2 units);
-`--config full` (20,000 / 10,000 replicates) took 53 minutes of wall time on 4
-workers (212 CPU-minutes); `--units 'normal-*'` and similar globs split it into shorter
-sessions writing to the same folder. Without a run folder, `scripts/product_rule_sensitivity.py --study full` recomputes the
-gbstats product-rule rates of a published study and checks them against its `summary.json`. `peekaudit compare SMALL LARGE --out STEM` cross-checks
-two published studies cell by cell. A resume keeps finished units even if the code changed since; `run` and `status`
-warn when that happens, the report lists every git SHA it finds, and `--force` recomputes.
+Runs checkpoint one JSON file per unit, log progress to `runs/<study>/progress.log`, and resume cleanly where they stopped. Use `--units 'normal-*'` to split `--config full` (~53 min wall on 4 workers) across shorter sessions into the same directory, or `--force` to recompute after code changes. Additional tools:
+- `peekaudit compare SMALL LARGE --out STEM` — nesting-aware Fisher exact cross-check between two studies.
+- `uv run python scripts/product_rule_sensitivity.py --study full` — recomputes GrowthBook's product-rule rates directly against a published `summary.json`.
+- `uv run python scripts/gst_reference_comparison.py --run runs/full --out docs/results/full` — paired McNemar comparison of `spotify.gst` vs. `ref.gst_pow2` and `ref.gst_obf`.
 
-## How to validate
+---
+
+## Validation & Standalone Reproductions
 
 ```sh
-uv run pytest                 # fast suite: closed forms, published constants, seeded MC
-uv run pytest --runslow       # adds the slow Monte Carlo size checks
-uv run peekaudit verify --n 2000 --n-gst 200 --json verify.json   # mirrors vs real engines
+uv run pytest                 # fast suite: closed forms, published constants, engine agreement
+uv run pytest --runslow       # adds slow Monte Carlo size checks
+uv run peekaudit verify --n 2000 --n-gst 200 --json verify.json   # mirrors & identities vs real engines
 uv run ruff check . && uv run ruff format --check .
 ```
 
-`peekaudit verify` compares every engine method's mirror with the engine on randomised inputs,
-including empty and single-unit arms, zero control means and extreme variances, and exits
-non-zero on any disagreement. The published result is
-[docs/results/verify.json](docs/results/verify.json). The design, decision rules and every
-deviation from it are documented in [docs/DESIGN.md](docs/DESIGN.md).
+Minimal standalone scripts call the engines directly without any peekaudit adapter code:
+- [scripts/zero_count_example.py](scripts/zero_count_example.py) — why z-tests over-reject with rare conversions and a small arm.
+- [scripts/gbstats_rare_conversion_repro.py](scripts/gbstats_rare_conversion_repro.py) — `gbstats` sequential test on 1% conversions (relative vs. absolute scale).
+- [scripts/spotify_indexerror_repro.py](scripts/spotify_indexerror_repro.py) — `spotify-confidence` `IndexError` on a single-unit control arm (outside the study grid).
+- [scripts/spotify_overrun_repro.py](scripts/spotify_overrun_repro.py) — `spotify-confidence` recomputing earlier sequential bounds once a later look exceeds the planned sample size.
+- [scripts/spotify_single_unit_repro.py](scripts/spotify_single_unit_repro.py) — `spotify-confidence` reporting significance from a one-unit binary group (`SE = 0`).
 
-Standalone scripts call the engines directly, without peekaudit code:
-[scripts/zero_count_example.py](scripts/zero_count_example.py) shows why z-tests over-reject
-with rare conversions and a small arm;
-[scripts/spotify_indexerror_repro.py](scripts/spotify_indexerror_repro.py) reproduces a
-spotify-confidence exception on a single-unit control group (outside the study grid);
-[scripts/spotify_overrun_repro.py](scripts/spotify_overrun_repro.py) shows spotify's
-sequential bounds for earlier looks changing once a later look exceeds the planned size; and
-[scripts/gbstats_rare_conversion_repro.py](scripts/gbstats_rare_conversion_repro.py)
-simulates the gbstats sequential test on 1% conversions (relative vs absolute effect).
-Issues filed upstream from these findings and their outcomes are in
-[docs/upstream.md](docs/upstream.md); the issue texts are in [docs/upstream/](docs/upstream/README.md).
-A 2026-11-09 study of three more engines (tea-tasting, expectation, gsdesign) is in
-[docs/results/newlib-2026-11-09/](docs/results/newlib-2026-11-09/README.md).
+Upstream issues filed from these findings and their status are tracked in [docs/upstream.md](docs/upstream.md) (issue texts in [docs/upstream/](docs/upstream/README.md)). A separate 2026-11-09 audit of three additional libraries (`tea-tasting` 2.0.0, `expectation` 0.6.1, `gsdesign` 0.1.5) is in [docs/results/newlib-2026-11-09/](docs/results/newlib-2026-11-09/README.md), and a weekly living audit (`scripts/living.py`) monitors newer releases against [docs/results/living/baseline.json](docs/results/living/baseline.json).
 
-## Scope
+---
 
-- Results apply to the pinned engine versions only.
-- Product-layer behaviour (for example GrowthBook's minimum sample size before results are
-  shown) is not part of the engine libraries and is not audited.
-- Calibration findings describe statistical behaviour under stated conditions. They are not
-  claims of software defects.
+## Scope & Limitations
+
+- **Pinned PyPI versions only:** Results apply to `gbstats` 0.8.0 (PyPI, 2024-06-20) and `spotify-confidence` 4.1.0 as shipped. GrowthBook's hosted `main` branch has diverged from the PyPI release while retaining the same version string.
+- **Library layer, not product layer:** Product-layer code is not executed or audited. GrowthBook's default minimum metric total (`hasEnoughData`) is applied analytically as a sensitivity rule read from its source; other display rules (`minPercentChange`), p-value adjustments, CUPED, and data-quality checks are not modelled.
+- **Statistical behaviour, not bug claims:** Calibration findings describe statistical properties under stated data-generating conditions. Look-frequency results at `stream140` lower-bound truly continuous monitoring, and excesses below the ~5.5% detection limit can go undetected.
+
+---
 
 ## Citation
 
-If you use peekaudit, please cite it using [CITATION.cff](CITATION.cff):
+If you use peekaudit, please cite [CITATION.cff](CITATION.cff):
 
 ```bibtex
 @software{peekaudit,
