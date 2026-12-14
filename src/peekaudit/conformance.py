@@ -125,12 +125,22 @@ class ConformanceReport:
 
 def critical_rate(reps: int, m: int, alpha: float = ALPHA, fwer: float = FWER) -> float:
     """Smallest k/reps that the exact one-sided test of H0: FPR <= alpha rejects at level
-    fwer/m (the strictest Holm step over m cells)."""
-    level = fwer / max(m, 1)
+    fwer/m (the strictest Holm step over m cells), or NaN when no count in 0..reps rejects."""
+    if isinstance(reps, bool) or not isinstance(reps, int) or reps < 1:
+        raise ValueError(f"reps must be an integer >= 1, got {reps!r}")
+    if isinstance(m, bool) or not isinstance(m, int) or m < 1:
+        raise ValueError(f"m must be an integer >= 1, got {m!r}")
+    if not 0.0 < alpha < 1.0:
+        raise ValueError(f"alpha must be in (0, 1), got {alpha!r}")
+    if not 0.0 < fwer < 1.0:
+        raise ValueError(f"fwer must be in (0, 1), got {fwer!r}")
+    level = fwer / m
     k = int(binom.isf(level, reps, alpha))
-    while binom.sf(k - 1, reps, alpha) > level:
+    while k <= reps and binom.sf(k - 1, reps, alpha) >= level:
         k += 1
-    while k > 0 and binom.sf(k - 2, reps, alpha) <= level:
+    if k > reps:
+        return float("nan")
+    while k > 1 and binom.sf(k - 2, reps, alpha) < level:
         k -= 1
     return k / reps
 

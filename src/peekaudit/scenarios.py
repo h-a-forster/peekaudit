@@ -161,6 +161,8 @@ def calibrate_lift(
         raise ValueError(f"metric {metric.id} has infinite variance; no lift can be calibrated")
     n_a_arr, n_b_arr = arm_counts(n_max, pi)
     n_a, n_b = float(n_a_arr), float(n_b_arr)
+    if n_a <= 0 or n_b <= 0:
+        raise ValueError(f"both arms must be non-empty at N_max={n_max}, pi={pi}")
     zsum = float(norm.isf(alpha / 2.0) + norm.ppf(power))
 
     def f(r: float) -> float:

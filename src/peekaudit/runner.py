@@ -431,6 +431,12 @@ def effective_workers(requested: int | None) -> int:
     return max(1, min(MAX_WORKERS, cpu, req))
 
 
+def pin_blas_threads() -> None:
+    """Pin BLAS/OpenMP thread pools to 1 before spawning worker processes (DESIGN 7)."""
+    for var in _THREAD_VARS:
+        os.environ[var] = "1"
+
+
 def _cost(unit: Unit) -> float:
     """Rough relative cost, used only to start expensive units first."""
     spotify = 0.0 if unit.metric.ratio else 1.0
@@ -559,8 +565,7 @@ def run_study(
                 res.failed.append(u.id)
                 log(f"FAILED {u.id}: {type(exc).__name__}: {exc}")
     else:
-        for var in _THREAD_VARS:  # inherited by spawned workers before they import numpy
-            os.environ[var] = "1"
+        pin_blas_threads()  # inherited by spawned workers before they import numpy
         with ProcessPoolExecutor(max_workers=n_workers) as ex:
             futs = {ex.submit(_run_and_save, u.id, cfg_dict, str(out), provenance): u for u in todo}
             for fut in as_completed(futs):

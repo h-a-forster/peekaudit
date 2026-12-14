@@ -107,9 +107,17 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 f"max_rel_diff={agr.max_interval_rel_diff:.1e} {'OK' if agr.ok else 'FAIL'}"
             )
 
+    if args.n < 1:
+        raise ValueError(f"--n must be >= 1 (got {args.n})")
+    if args.n_gst < 1:
+        raise ValueError(f"--n-gst must be >= 1 (got {args.n_gst})")
     for name in names:
+        try:
+            method = get_method(name)
+        except (ImportError, AttributeError, TypeError) as exc:
+            raise ValueError(f"cannot load method {name!r}: {exc}") from exc
         n = args.n_gst if name == "spotify.gst" else args.n
-        show(name, grid_agreement(get_method(name), n=n, seed=args.seed))
+        show(name, grid_agreement(method, n=n, seed=args.seed))
     if args.method in (None, "identities"):
         show("engine_identities", engine_identities(n=args.n, seed=args.seed))
     if args.json:
@@ -180,29 +188,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_versions.set_defaults(func=_cmd_versions)
 
     p_run = sub.add_parser("run", help="run or resume a checkpointed study")
-    p_run.add_argument("--config", default="quick", help="quick | full | smoke | PATH.json")
-    p_run.add_argument("--out", help="output directory (default runs/<config name>)")
+    p_run.add_argument(
+        "--config", default="quick", help="quick | full | smoke | PATH.json (default: quick)"
+    )
+    p_run.add_argument("--out", help="output directory (default: runs/<config name>)")
     p_run.add_argument("--workers", type=int, help="worker processes (capped at 4)")
     p_run.add_argument("--units", help="glob on unit ids, e.g. 'normal-*'")
     p_run.add_argument("--force", action="store_true", help="recompute finished units")
     p_run.set_defaults(func=_cmd_run)
 
     p_status = sub.add_parser("status", help="progress of a study run")
-    p_status.add_argument("run_dir")
+    p_status.add_argument("run_dir", help="study output directory (e.g. runs/quick)")
     p_status.set_defaults(func=_cmd_status)
 
     p_verify = sub.add_parser("verify", help="mirror vs engine on random inputs")
     p_verify.add_argument(
         "--method", help="one engine method, or 'identities' (default: all, plus identities)"
     )
-    p_verify.add_argument("--n", type=int, default=2000, help="single-look inputs per method")
-    p_verify.add_argument("--n-gst", type=int, default=200, help="random paths for spotify.gst")
-    p_verify.add_argument("--seed", type=int, default=0)
+    p_verify.add_argument(
+        "--n", type=int, default=2000, help="single-look inputs per method (default: 2000)"
+    )
+    p_verify.add_argument(
+        "--n-gst", type=int, default=200, help="random paths for spotify.gst (default: 200)"
+    )
+    p_verify.add_argument(
+        "--seed", type=int, default=0, help="RNG seed for random grids (default: 0)"
+    )
     p_verify.add_argument("--json", help="write the agreement counts to this file")
     p_verify.set_defaults(func=_cmd_verify)
 
     p_report = sub.add_parser("report", help="tables, gates and figures from a study run")
-    p_report.add_argument("run_dir")
+    p_report.add_argument("run_dir", help="study output directory (e.g. runs/quick)")
     p_report.add_argument("--publish", help="also copy the results here (e.g. docs/results/quick)")
     p_report.set_defaults(func=_cmd_report)
 
@@ -211,20 +227,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="FPR counting only looks that pass a minimum-size guard (units per arm, and "
         "GrowthBook's product rule)",
     )
-    p_sens.add_argument("run_dir")
-    p_sens.add_argument("--min-arm", type=int, default=150, help="minimum units per arm")
+    p_sens.add_argument("run_dir", help="study output directory (e.g. runs/quick)")
+    p_sens.add_argument(
+        "--min-arm", type=int, default=150, help="minimum units per arm (default: 150)"
+    )
     p_sens.add_argument("--workers", type=int, help="worker processes (capped at 4)")
     p_sens.set_defaults(func=_cmd_sensitivity)
 
     p_cmp = sub.add_parser("compare", help="cell-by-cell cross-check of two published studies")
     p_cmp.add_argument("small", help="summary.json (or its directory) of the smaller study")
     p_cmp.add_argument("large", help="summary.json (or its directory) of the larger study")
-    p_cmp.add_argument("--out", required=True, help="output stem; writes .md and .json")
+    p_cmp.add_argument("--out", required=True, help="output stem; writes <out>.md and <out>.json")
     p_cmp.set_defaults(func=_cmd_compare)
 
     p_conform = sub.add_parser("conform", help="conformance battery for one method")
     p_conform.add_argument("--method", required=True, help="registry name or module:factory")
-    p_conform.add_argument("--battery", default="smoke", choices=["smoke", "quick", "standard"])
+    p_conform.add_argument(
+        "--battery",
+        default="smoke",
+        choices=["smoke", "quick", "standard"],
+        help="conformance battery (default: smoke)",
+    )
     p_conform.add_argument(
         "--claim", choices=["anytime", "planned", "fixed"], help="override the method's claim"
     )

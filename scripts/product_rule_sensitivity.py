@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from peekaudit.report import _small_arm_section, sensitivity_rows
-from peekaudit.runner import StudyConfig, effective_workers
+from peekaudit.runner import StudyConfig, effective_workers, pin_blas_threads
 from peekaudit.scenarios import unit_from_id
 from peekaudit.sensitivity import MIN_ARM, PRODUCT_MIN_TOTAL, SEQUENTIAL_METHODS, unit_sensitivity
 
@@ -100,6 +100,7 @@ def main() -> int:
     n_workers = effective_workers(args.workers)
     log(f"start study={args.study} units={len(units)} todo={len(todo)} workers={n_workers}")
     t0 = time.perf_counter()
+    pin_blas_threads()
     with ProcessPoolExecutor(max_workers=n_workers) as ex:
         futs = [ex.submit(_work, u, cfg.to_dict(), str(dest)) for u in todo]
         for i, fut in enumerate(as_completed(futs), 1):
