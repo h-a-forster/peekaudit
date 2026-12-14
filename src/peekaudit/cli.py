@@ -2,8 +2,9 @@
 
 ``run`` / ``status`` run and monitor a checkpointed study, ``report`` turns a run into
 tables and figures, ``verify`` compares engine mirrors with the real engines on random
-inputs, ``conform`` runs the conformance battery on any method, ``versions`` prints the
-environment.
+inputs, ``conform`` runs the conformance battery on any method, ``exact`` computes exact
+rational stopping-time laws for discrete Bernoulli sequential tests, ``versions`` prints
+the environment.
 """
 
 from __future__ import annotations
@@ -177,6 +178,167 @@ def _cmd_conform(args: argparse.Namespace) -> int:
     return 0 if rep.passed else 1
 
 
+def _cmd_exact(args: argparse.Namespace) -> int:
+    from peekaudit.exact import (
+        BernoulliSPRT,
+        BetaMixtureEProcess,
+        DiscreteMixtureEProcess,
+        PredictablePluginEProcess,
+        compare_float64_drift,
+        compare_wald,
+        exact_stopping_law,
+        format_certified,
+        make_exact_comparison_figure,
+        to_fraction,
+    )
+
+    if args.figure and args.figure_only:
+        out = make_exact_comparison_figure(args.figure)
+        print(f"wrote figure: {out}")
+        return 0
+
+    p0 = to_fraction(args.p0, name="p0")
+    p1 = to_fraction(args.p1, name="p1") if args.p1 is not None else None
+    alpha = to_fraction(args.alpha, name="alpha")
+    upper = to_fraction(args.upper, name="upper") if args.upper is not None else None
+    lower = to_fraction(args.lower, name="lower") if args.lower is not None else None
+    look_times = (
+        [int(x.strip()) for x in args.look_times.split(",") if x.strip()]
+        if args.look_times
+        else None
+    )
+
+    test: BernoulliSPRT | BetaMixtureEProcess | DiscreteMixtureEProcess | PredictablePluginEProcess
+    if args.test == "sprt":
+        if p1 is None:
+            raise ValueError("--p1 is required for --test sprt")
+        if upper is not None:
+            test = BernoulliSPRT(p0=p0, p1=p1, upper=upper, lower=lower)
+        else:
+            beta = None if args.open_ended else to_fraction(args.beta, name="beta")
+            test = BernoulliSPRT.from_error_rates(
+                p0, p1, alpha=alpha, beta=beta, two_sided_boundaries=not args.open_ended
+            )
+            if lower is not None:
+                test = BernoulliSPRT(p0=p0, p1=p1, upper=test.upper, lower=lower)
+    elif args.test == "beta-mixture":
+        test = BetaMixtureEProcess(
+            p0=p0,
+            a=to_fraction(args.prior_a, name="prior-a"),
+            b=to_fraction(args.prior_b, name="prior-b"),
+            alpha=alpha,
+            upper=upper,
+            lower=lower,
+        )
+    elif args.test == "discrete-mixture":
+        if not args.alternatives:
+            raise ValueError("--alternatives is required for --test discrete-mixture")
+        alts = tuple(
+            to_fraction(x.strip(), name="alternative")
+            for x in args.alternatives.split(",")
+            if x.strip()
+        )
+        wts = (
+            tuple(
+                to_fraction(x.strip(), name="weight") for x in args.weights.split(",") if x.strip()
+            )
+            if args.weights
+            else None
+        )
+        test = DiscreteMixtureEProcess(
+            p0=p0, alternatives=alts, weights=wts, alpha=alpha, upper=upper, lower=lower
+        )
+    elif args.test == "clamped-plugin":
+        test = PredictablePluginEProcess.clamped_plugin(
+            p0=p0,
+            a=to_fraction(args.prior_a, name="prior-a"),
+            b=to_fraction(args.prior_b, name="prior-b"),
+            alpha=alpha,
+            one_sided=not args.two_sided_bet,
+            max_bet_fraction=to_fraction(args.max_bet_fraction, name="max-bet-fraction"),
+            upper=upper,
+            lower=lower,
+        )
+    else:
+        raise ValueError(f"unknown --test {args.test!r}")
+
+    places = args.places
+    null_law = exact_stopping_law(test, p0, args.horizon, look_times=look_times)
+    alt_law = (
+        exact_stopping_law(test, p1, args.horizon, look_times=look_times)
+        if p1 is not None
+        else None
+    )
+
+    payload: dict[str, object] = {
+        "test": args.test,
+        "horizon": args.horizon,
+        "p0": str(p0),
+        "p1": str(p1) if p1 is not None else None,
+        "null_law": null_law.to_dict(include_pmf=args.include_pmf, decimal_places=places),
+    }
+    if alt_law is not None:
+        payload["alt_law"] = alt_law.to_dict(include_pmf=args.include_pmf, decimal_places=places)
+
+    print(f"Exact rational stopping-time law ({args.test}, N={args.horizon}, p0={p0})")
+    q0 = null_law.quantiles(truncated=False)
+    print(
+        f"  H0 (p={p0}): Type I = {format_certified(null_law.prob_reject, places)}  "
+        f"accept = {format_certified(null_law.prob_accept, places)}  "
+        f"never = {format_certified(null_law.prob_never_stops, places)}  "
+        f"ASN = {format_certified(null_law.asn, places)}  "
+        f"Q50/Q90 = {q0[to_fraction('1/2')]}/{q0[to_fraction('9/10')]}"
+    )
+    if alt_law is not None:
+        q1 = alt_law.quantiles(truncated=False)
+        print(
+            f"  H1 (p={p1}): Power  = {format_certified(alt_law.prob_reject, places)}  "
+            f"accept = {format_certified(alt_law.prob_accept, places)}  "
+            f"never = {format_certified(alt_law.prob_never_stops, places)}  "
+            f"ASN = {format_certified(alt_law.asn, places)}  "
+            f"Q50/Q90 = {q1[to_fraction('1/2')]}/{q1[to_fraction('9/10')]}"
+        )
+
+    if isinstance(test, BernoulliSPRT):
+        wc = compare_wald(test, args.horizon, look_times=look_times)
+        payload["wald_comparison"] = wc.to_dict()
+        print(
+            f"  Wald approx: alpha={float(wc.wald_alpha):.6f} "
+            f"(exact-Wald={float(wc.alpha_bias):+.6f}), "
+            f"power={float(wc.wald_power):.6f} (exact-Wald={float(wc.power_bias):+.6f}), "
+            f"ASN_H0={wc.wald_asn_h0:.3f} (err={wc.asn_h0_error:+.3f}), "
+            f"ASN_H1={wc.wald_asn_h1:.3f} (err={wc.asn_h1_error:+.3f})"
+        )
+
+    drift_mode = args.float_drift
+    if drift_mode != "none" and not isinstance(test, PredictablePluginEProcess):
+        d0 = compare_float64_drift(test, p0, args.horizon, mode=drift_mode, look_times=look_times)
+        payload["float64_drift_h0"] = d0.to_dict()
+        print(
+            f"  float64 ({drift_mode}) H0: flips={d0.n_flipped_states}, "
+            f"dTypeI={float(d0.delta_prob_reject):+.6f}, dASN={float(d0.delta_asn):+.4f}, "
+            f"TV={float(d0.tv_distance):.6f}"
+        )
+        if p1 is not None:
+            d1 = compare_float64_drift(
+                test, p1, args.horizon, mode=drift_mode, look_times=look_times
+            )
+            payload["float64_drift_h1"] = d1.to_dict()
+            print(
+                f"  float64 ({drift_mode}) H1: flips={d1.n_flipped_states}, "
+                f"dPower={float(d1.delta_prob_reject):+.6f}, dASN={float(d1.delta_asn):+.4f}, "
+                f"TV={float(d1.tv_distance):.6f}"
+            )
+
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, indent=2)
+    if args.figure:
+        out = make_exact_comparison_figure(args.figure)
+        print(f"wrote figure: {out}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="peekaudit",
@@ -253,6 +415,74 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_conform.add_argument("--json", help="write the report to this file")
     p_conform.set_defaults(func=_cmd_conform)
+
+    p_exact = sub.add_parser(
+        "exact",
+        help="exact rational stopping-time laws for discrete Bernoulli sequential tests",
+    )
+    p_exact.add_argument(
+        "--test",
+        default="sprt",
+        choices=["sprt", "beta-mixture", "discrete-mixture", "clamped-plugin"],
+        help="sequential test family (default: sprt)",
+    )
+    p_exact.add_argument("--p0", default="0.2", help="null probability p0 as exact rational")
+    p_exact.add_argument("--p1", default="0.4", help="alternative probability p1 as exact rational")
+    p_exact.add_argument("--alpha", default="0.05", help="nominal Type I error (default: 0.05)")
+    p_exact.add_argument("--beta", default="0.20", help="nominal Type II error for SPRT (0.20)")
+    p_exact.add_argument(
+        "--open-ended",
+        action="store_true",
+        help="for SPRT: use upper boundary A = 1/alpha with no lower futility boundary",
+    )
+    p_exact.add_argument("--upper", help="explicit exact rational upper threshold A (> 1)")
+    p_exact.add_argument("--lower", help="explicit exact rational lower threshold B in (0, 1)")
+    p_exact.add_argument("--prior-a", default="1", help="Beta prior parameter a (default: 1)")
+    p_exact.add_argument("--prior-b", default="1", help="Beta prior parameter b (default: 1)")
+    p_exact.add_argument(
+        "--alternatives", help="comma-separated rational alternatives for discrete-mixture"
+    )
+    p_exact.add_argument("--weights", help="optional comma-separated weights for discrete-mixture")
+    p_exact.add_argument(
+        "--max-bet-fraction",
+        default="1/2",
+        help="bet cap fraction in (0, 1) for clamped-plugin (default: 1/2)",
+    )
+    p_exact.add_argument(
+        "--two-sided-bet",
+        action="store_true",
+        help="for clamped-plugin: allow negative bets as well as positive",
+    )
+    p_exact.add_argument(
+        "-N", "--horizon", type=int, default=60, help="maximum sample size N (default: 60)"
+    )
+    p_exact.add_argument(
+        "--look-times", help="optional comma-separated inspection times in 1..N (default: 1..N)"
+    )
+    p_exact.add_argument(
+        "--float-drift",
+        default="log",
+        choices=["none", "log", "mult", "step_log", "step_mult"],
+        help="compare against naive float64 accumulation mode (default: log)",
+    )
+    p_exact.add_argument(
+        "--places", type=int, default=8, help="decimal places for certified bounds (default: 8)"
+    )
+    p_exact.add_argument(
+        "--include-pmf",
+        action="store_true",
+        help="include full exact PMF and CDF arrays in --json output",
+    )
+    p_exact.add_argument("--json", help="write exact rational summary JSON to this file")
+    p_exact.add_argument(
+        "--figure", help="write reproducible 300 DPI Okabe-Ito comparison figure to this PNG path"
+    )
+    p_exact.add_argument(
+        "--figure-only",
+        action="store_true",
+        help="only generate --figure without running a single-test summary",
+    )
+    p_exact.set_defaults(func=_cmd_exact)
     return parser
 
 
