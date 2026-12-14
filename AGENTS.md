@@ -40,7 +40,8 @@ conformance check.
 |---|---|---|
 | `src/peekaudit/stats.py` | Clopper-Pearson, exact binomial test, Holm, mean CI | done |
 | `src/peekaudit/gst.py` | Lan-DeMets solver (recursive integration), spending functions | done |
-| `src/peekaudit/cli.py` | `run`, `status`, `sensitivity`, `report`, `compare`, `verify`, `conform`, `versions` | done |
+| `src/peekaudit/exact.py` | Exact rational (`Fraction`) DP lattice for discrete Bernoulli sequential tests, Wald/float64 comparison, figure | done |
+| `src/peekaudit/cli.py` | `run`, `status`, `sensitivity`, `report`, `compare`, `verify`, `conform`, `exact`, `versions` | done |
 | `src/peekaudit/scenarios.py` | metrics, true moments, effect calibration, schedules, grids | done |
 | `src/peekaudit/simulate.py` | seeded, chunked generation of cumulative sufficient statistics | done |
 | `src/peekaudit/methods/base.py` | `MethodOutput`, `EvalContext`, `Method`, `ScalarMethod`, stopping rule | done |

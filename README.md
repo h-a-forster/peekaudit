@@ -122,6 +122,22 @@ def decide(n_a, sum_a, sumsq_a, n_b, sum_b, sumsq_b):
 assert_conforms(ScalarMethod("my.method", decide), BATTERIES["smoke"])
 ```
 
+### Exact Rational Stopping-Time Laws (Discrete Sequential Tests)
+
+Beyond Monte Carlo simulation, `peekaudit.exact` (`peekaudit exact`) provides an exact rational (`fractions.Fraction`) dynamic-programming lattice for bounded-horizon discrete Bernoulli/binomial sequential tests — Wald SPRTs, conjugate `Beta(a, b)` mixture e-processes, finite rational mixtures, and predictable-plugin betting martingales — returning exact stopping-time PMF/CDF, Type I error, power, ASN, quantiles, certified float64/decimal enclosures, Wald overshoot comparisons, and naive `float64` boundary-drift diagnostics (verified against brute-force $2^N$ path enumeration up to $N = 16$ with zero discrepancy). Full documentation and tables: [docs/EXACT_LAWS.md](docs/EXACT_LAWS.md).
+
+```console
+$ uv run peekaudit exact --p0 1/3 --p1 2/3 --alpha 0.05 --beta 0.20 -N 60
+Exact rational stopping-time law (sprt, N=60, p0=1/3)
+  H0 (p=1/3): Type I = [0.05511324, 0.05511325]  accept = [0.94481709, 0.94481710]  never = [0.00006965, 0.00006966]  ASN = [7.84208416, 7.84208417]  Q50/Q90 = 5/15
+  H1 (p=2/3): Power  = [0.88181193, 0.88181194]  accept = [0.11810213, 0.11810214]  never = [0.00008593, 0.00008594]  ASN = [9.51907592, 9.51907593]  Q50/Q90 = 8/18
+  Wald approx: alpha=0.050000 (exact-Wald=+0.005113), power=0.800000 (exact-Wald=+0.081812), ASN_H0=5.807 (err=+2.035), ASN_H1=8.251 (err=+1.268)
+  float64 (log) H0: flips=7, dTypeI=-0.004372, dASN=+0.0786, TV=0.011931
+  float64 (log) H1: flips=7, dPower=-0.000570, dASN=+0.4046, TV=0.190897
+```
+
+![Exact rational stopping-time laws vs. Wald and float64 approximations](docs/results/exact/exact_stopping_laws.png)
+
 ### Reproduce and Report a Study
 
 ```sh
