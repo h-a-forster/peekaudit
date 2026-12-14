@@ -75,6 +75,10 @@ def mean_ci(x: Sequence[float] | np.ndarray, conf: float = 0.95) -> tuple[float,
     a = np.asarray(x, dtype=float)
     if a.ndim != 1 or a.size < 2:
         raise ValueError("need a one-dimensional sample with at least two values")
+    if not np.all(np.isfinite(a)):
+        raise ValueError("x must contain finite values only")
+    if not 0.0 < conf < 1.0:
+        raise ValueError(f"conf must be in (0, 1), got {conf}")
     m = float(a.mean())
     se = float(a.std(ddof=1)) / np.sqrt(a.size)
     q = float(st.t.ppf(0.5 + conf / 2.0, a.size - 1))
@@ -82,6 +86,10 @@ def mean_ci(x: Sequence[float] | np.ndarray, conf: float = 0.95) -> tuple[float,
 
 
 def _check_counts(k: int, n: int) -> None:
+    if isinstance(n, bool) or not isinstance(n, (int, np.integer)):
+        raise ValueError(f"n must be an integer, got {n!r}")
+    if isinstance(k, bool) or not isinstance(k, (int, np.integer)):
+        raise ValueError(f"k must be an integer, got {k!r}")
     if n <= 0:
         raise ValueError(f"n must be positive, got {n}")
     if not 0 <= k <= n:

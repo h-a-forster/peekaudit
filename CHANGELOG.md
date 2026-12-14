@@ -5,6 +5,39 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Unreleased
 
+### Added
+
+- `peekaudit.report.make_headline_figure`: generates the two-panel full-study summary figure
+  (`docs/results/full/headline_audit.png`) directly from published JSON summaries.
+
+### Changed
+
+- Upgraded study figures (`fpr_*.png`, `power_vs_stopping_n.png`) to a colorblind-safe
+  Okabe-Ito palette at 180 DPI with human-readable labels, non-sequential column shading,
+  nominal/target reference cues, and non-overlapping figure-level legends.
+- Reorganised `README.md` around the headline summary table, embedded full-study figures,
+  and a concise experimental-setup reference.
+- Improved CLI `--help` output with positional argument descriptions and option defaults.
+
+### Fixed
+
+- `conformance.critical_rate`: returns `NaN` (instead of `(reps + 1) / reps > 1`) when no
+  count in `0..reps` rejects at strict level `fwer / m`, and validates input bounds.
+- `compare.write_comparison`: preserves output stems containing dots (e.g. `v0.1.1_vs_v0.2`)
+  instead of truncating at the last dot via `Path.with_suffix`.
+- `report.make_figures`: skips `power_vs_stopping_n.png` cleanly when no matching `N_max =
+  20,000` A/B cells exist, eliminating empty plots and matplotlib legend warnings.
+- `methods.ScalarMethod`: rejects boolean decisions (`True`/`False`), which previously passed
+  `in (-1, 0, 1)` in Python.
+- `stats.mean_ci`, `stats.clopper_pearson`, `stats.binom_sf_test`, and
+  `scenarios.calibrate_lift`: validate confidence levels, finite values, integer counts, and
+  non-empty arms.
+- `sensitivity.run_sensitivity`, `gst_reference.run_gst_reference`, and
+  `scripts/product_rule_sensitivity.py`: pin BLAS/OpenMP threads to 1 before spawning worker
+  processes (matching `runner.run_study` and DESIGN section 7).
+- `peekaudit verify`: validates `--n >= 1` and `--n-gst >= 1`, and exits with code 2 cleanly
+  when a `module:factory` method specification fails to import or resolve.
+
 ## 0.1.1 - 2026-10-30
 
 ### Added

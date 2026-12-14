@@ -117,3 +117,10 @@ def test_write_and_cli(tmp_path: Path) -> None:
     assert (tmp_path / "out" / "cmp.md").exists()
     assert main(["compare", str(tmp_path / "q"), str(tmp_path / "f"), "--out",
                  str(tmp_path / "cmp2")]) == 0  # fmt: skip
+    # Dotted output stems must not be truncated by Path.with_suffix.
+    write_comparison(tmp_path / "q", tmp_path / "f", tmp_path / "v0.1.1_vs_v0.2")
+    assert (tmp_path / "v0.1.1_vs_v0.2.md").exists()
+    assert (tmp_path / "v0.1.1_vs_v0.2.json").exists()
+    # Passing an explicit .md suffix writes the matching pair without doubling it.
+    write_comparison(tmp_path / "q", tmp_path / "f", tmp_path / "explicit.md")
+    assert (tmp_path / "explicit.md").exists() and (tmp_path / "explicit.json").exists()

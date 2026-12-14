@@ -166,8 +166,8 @@ class ScalarMethod(Method):
                 if d is None:
                     continue
                 rej, lo, hi = d
-                if rej not in (-1, 0, 1):
-                    raise ValueError(f"{self.name}: reject must be -1, 0 or +1, got {rej}")
+                if isinstance(rej, bool) or rej not in (-1, 0, 1):
+                    raise ValueError(f"{self.name}: reject must be -1, 0 or +1, got {rej!r}")
                 out.reject[i, j] = rej
                 out.lower[i, j] = lo
                 out.upper[i, j] = hi

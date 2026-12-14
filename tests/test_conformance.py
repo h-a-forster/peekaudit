@@ -101,3 +101,21 @@ def test_detection_limit_uses_fwer_not_alpha() -> None:
     rep = check_conformance(get_method("ref.acs"), bat, alpha=0.10)
     assert rep.fwer == 0.05
     assert rep.detection_limit == critical_rate(300, len(rep.cells), 0.10, 0.05)
+
+
+def test_critical_rate_edge_cases_and_validation() -> None:
+    # Unflaggable: even k = reps cannot beat level fwer/m (0.5^5 = 0.03125 >= 0.005).
+    assert math.isnan(critical_rate(5, 10, alpha=0.5, fwer=0.05))
+    # Exact boundary: P(X >= 2) = 0.25 is NOT strictly < 0.25, so k = 2 does not reject.
+    assert math.isnan(critical_rate(2, 1, alpha=0.5, fwer=0.25))
+    # Strictly below boundary rejects at k = 2.
+    assert critical_rate(2, 1, alpha=0.5, fwer=0.26) == 1.0
+    for kwargs in (
+        {"reps": 0, "m": 1},
+        {"reps": 10, "m": 0},
+        {"reps": True, "m": 1},
+        {"reps": 10, "m": 1, "alpha": 0.0},
+        {"reps": 10, "m": 1, "fwer": 1.0},
+    ):
+        with pytest.raises(ValueError):
+            critical_rate(**kwargs)  # type: ignore[arg-type]

@@ -117,3 +117,31 @@ def test_interval_disagreement_in_old_units_fails_the_gate() -> None:
     cell["verification"] = {"decision_mismatches": 0, "interval_mismatches": 0, "ok": True}
     assert unit_verified(u)
     assert not unit_verified({**u, "verified_ok": False})
+
+
+def test_make_figures_skips_empty_power_plot_without_warning(run_dir: Path, tmp_path: Path) -> None:
+    """Runs without N_max=20,000 A/B cells skip power_vs_stopping_n.png cleanly (no warning)."""
+    import warnings
+
+    from peekaudit.report import load_units, make_figures
+
+    _, units = load_units(run_dir)
+    rows = build_rows(units)
+    classify(rows)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        files = make_figures(rows, tmp_path)
+    assert files == ["fpr_n1000_b50.png"]
+    assert not (tmp_path / "power_vs_stopping_n.png").exists()
+    assert not [w for w in caught if issubclass(w.category, UserWarning)]
+
+
+def test_make_headline_figure_from_published_full_study(tmp_path: Path) -> None:
+    from peekaudit.report import make_headline_figure
+
+    pub = Path(__file__).resolve().parents[1] / "docs" / "results" / "full"
+    summary = json.loads((pub / "summary.json").read_text(encoding="utf-8"))
+    prod = json.loads((pub / "product_rule.json").read_text(encoding="utf-8"))
+    gref = json.loads((pub / "gst_reference.json").read_text(encoding="utf-8"))
+    out = make_headline_figure(summary, prod, gref, tmp_path)
+    assert out is not None and out.exists() and out.stat().st_size > 10_000

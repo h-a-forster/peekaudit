@@ -74,6 +74,8 @@ def test_calibrated_lift_gives_80_percent_power(metric_id: str, n_max: int, pi: 
 def test_calibration_rejects_infinite_variance() -> None:
     with pytest.raises(ValueError, match="infinite variance"):
         calibrate_lift(METRICS["pareto_a15"], 1000, 0.5)
+    with pytest.raises(ValueError, match="non-empty"):
+        calibrate_lift(METRICS["normal"], 2, 0.1)
 
 
 def test_study_units() -> None:

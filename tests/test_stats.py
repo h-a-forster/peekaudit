@@ -33,10 +33,10 @@ def test_clopper_pearson_matches_statsmodels() -> None:
         assert clopper_pearson(k, n) == pytest.approx(ref, abs=1e-10)
 
 
-@pytest.mark.parametrize("bad", [(-1, 10), (11, 10), (0, 0)])
-def test_counts_validated(bad: tuple[int, int]) -> None:
+@pytest.mark.parametrize("bad", [(-1, 10), (11, 10), (0, 0), (True, 10), (0.5, 10)])
+def test_counts_validated(bad: tuple[object, object]) -> None:
     with pytest.raises(ValueError):
-        clopper_pearson(*bad)
+        clopper_pearson(*bad)  # type: ignore[arg-type]
 
 
 def test_binom_sf_test() -> None:
@@ -71,3 +71,7 @@ def test_mean_ci() -> None:
     # t_{0.975, 3} = 3.182446, s = 1.290994, se = 0.645497
     assert hi - m == pytest.approx(3.182446 * 0.645497, rel=1e-5)
     assert m - lo == pytest.approx(hi - m)
+    with pytest.raises(ValueError, match="conf"):
+        mean_ci([1.0, 2.0], conf=1.0)
+    with pytest.raises(ValueError, match="finite"):
+        mean_ci([1.0, float("nan"), 3.0])

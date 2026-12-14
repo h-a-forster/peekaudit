@@ -167,6 +167,14 @@ def test_scalar_method_matches_vectorised_naive_z() -> None:
     assert not ScalarMethod("x", decide).supports(METRICS["ratio"])
 
 
+def test_scalar_method_rejects_boolean_decision() -> None:
+    st = _one_look()
+    ctx = _ctx("fixed1")
+    bad = ScalarMethod("bool.method", lambda *_: (True, -1.0, 1.0))  # type: ignore[arg-type,return-value]
+    with pytest.raises(ValueError, match="reject must be"):
+        bad.evaluate(st, ctx)
+
+
 def test_claims() -> None:
     assert NaiveZ().claims("fixed1") and not NaiveZ().claims("daily14")
     assert GstOBF().claims("stream140") and not GstOBF().claims("overrun21")

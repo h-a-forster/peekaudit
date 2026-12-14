@@ -41,7 +41,13 @@ from scipy import stats as st
 
 from peekaudit.methods.base import EvalContext, MethodOutput, stopping_outcome
 from peekaudit.methods.reference import GstOBF, GstPower2
-from peekaudit.runner import StudyConfig, effective_workers, read_unit, unit_complete
+from peekaudit.runner import (
+    StudyConfig,
+    effective_workers,
+    pin_blas_threads,
+    read_unit,
+    unit_complete,
+)
 from peekaudit.scenarios import Unit, arm_counts, unit_from_id
 from peekaudit.simulate import chunk_sizes, generate_chunk
 from peekaudit.stats import binom_sf_test, clopper_pearson, holm
@@ -215,6 +221,7 @@ def run_gst_reference(
         for u in todo:
             finished(_work(u.id, *args))
     else:
+        pin_blas_threads()
         with ProcessPoolExecutor(max_workers=n_workers) as ex:
             futs = [ex.submit(_work, u.id, *args) for u in todo]
             for fut in as_completed(futs):

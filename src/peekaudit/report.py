@@ -596,6 +596,10 @@ def _detection_section(rows: list[dict[str, Any]]) -> list[str]:
     return lines
 
 
+def _fmt_p(p: float) -> str:
+    return f"{p:.2g}" if p > 0 else "< 1e-300"
+
+
 def _findings_section(rows: list[dict[str, Any]]) -> list[str]:
     fs = findings(rows)
     lines = [
@@ -618,7 +622,7 @@ def _findings_section(rows: list[dict[str, Any]]) -> list[str]:
             lines.append(
                 f"- {r['method']} (coverage): {_pct(r['coverage'])}% "
                 f"{_ci(r['coverage_ci95'])} on {_cell_label(r)} "
-                f"(Holm-adjusted p = {r['holm_p']:.2g}, m = {r['holm_m']})."
+                f"(Holm-adjusted p = {_fmt_p(r['holm_p'])}, m = {r['holm_m']})."
             )
             continue
         k = max(r["rejections"], 1)
@@ -626,7 +630,7 @@ def _findings_section(rows: list[dict[str, Any]]) -> list[str]:
         lines.append(
             f"- {r['method']} ({r['kind']}{stress}): FPR {_pct(r['rate'])}% "
             f"{_ci(r['rate_ci95'])} on {_cell_label(r)} "
-            f"(Holm-adjusted p = {r['holm_p']:.2g}, m = {r['holm_m']}); first look "
+            f"(Holm-adjusted p = {_fmt_p(r['holm_p'])}, m = {r['holm_m']}); first look "
             f"{100 * r['rejections_first_look'] / k:.0f}%, arm < {MIN_ARM} "
             f"{100 * r['rejections_small_arm'] / k:.0f}%."
         )
@@ -754,6 +758,71 @@ def _limitations_section(rows: list[dict[str, Any]]) -> list[str]:
     ]
 
 
+_METRIC_SHORT: dict[str, str] = {
+    "normal": "Normal(1, 1)",
+    "bern_p10": "Bernoulli 10%",
+    "bern_p01": "Bernoulli 1%",
+    "lognorm": "Lognormal\n(σ = 1.5)",
+    "pareto_a25": "Pareto\n(α = 2.5)",
+    "pareto_a15": "Pareto stress\n(α = 1.5)",
+    "ratio": "Ratio\n(clicks/sess)",
+}
+
+_METHOD_SHORT: dict[str, str] = {
+    "gbstats.seq.rel": "gbstats seq\n(rel, N*=5k)",
+    "gbstats.seq.rel.tuned": "gbstats seq\n(rel, N*=N_max)",
+    "gbstats.seq.abs": "gbstats seq\n(abs, N*=5k)",
+    "gbstats.ttest.rel": "gbstats t-test\n(peeked)",
+    "gbstats.bayes.ctw95": "gbstats Bayes\n(ctw 95%)",
+    "spotify.gst": "spotify GST\n(ρ = 2)",
+    "spotify.z": "spotify z\n(peeked)",
+    "ref.naive_z": "ref naive z\n(peeked)",
+    "ref.msprt": "ref mSPRT",
+    "ref.acs": "ref ACS\n(N*=N_max)",
+    "ref.gst_obf": "ref GST\n(OBF)",
+}
+
+_NON_SEQ_METHODS = {"gbstats.ttest.rel", "gbstats.bayes.ctw95", "spotify.z", "ref.naive_z"}
+
+_SCHEDULE_LABELS: dict[str, str] = {
+    "fixed1": "fixed1 (1 look)",
+    "daily14": "daily14 (14 looks)",
+    "stream140": "stream140 (140 looks)",
+    "overrun21": "overrun21 (21 looks, 1.5×N)",
+}
+
+# Okabe-Ito colorblind-safe palette.
+_SCHED_COLORS: dict[str, str] = {
+    "fixed1": "#0072B2",
+    "daily14": "#E69F00",
+    "stream140": "#009E73",
+    "overrun21": "#CC79A7",
+}
+_SCHED_MARKERS: dict[str, str] = {
+    "fixed1": "o",
+    "daily14": "s",
+    "stream140": "^",
+    "overrun21": "D",
+}
+_SEQ_STYLE: list[tuple[str, str, str, str]] = [
+    ("gbstats.seq.rel", "#0072B2", "o", "gbstats seq (rel, N*=5k)"),
+    ("gbstats.seq.rel.tuned", "#56B4E9", "s", "gbstats seq (rel, N*=N_max)"),
+    ("gbstats.seq.abs", "#009E73", "^", "gbstats seq (abs, N*=5k)"),
+    ("spotify.gst", "#D55E00", "D", "spotify GST (ρ = 2)"),
+    ("ref.msprt", "#CC79A7", "v", "ref mSPRT"),
+    ("ref.acs", "#333333", "P", "ref ACS (N*=N_max)"),
+    ("ref.gst_obf", "#E69F00", "X", "ref GST (OBF)"),
+]
+
+
+def _style_axis(ax: Any) -> None:
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("bottom", "left"):
+        ax.spines[side].set_color("#3b4252")
+        ax.spines[side].set_linewidth(0.8)
+
+
 def make_figures(rows: list[dict[str, Any]], dest: Path) -> list[str]:
     """FPR by schedule per method (faceted by metric) and power vs stopping N. PNG files."""
     try:
@@ -763,11 +832,9 @@ def make_figures(rows: list[dict[str, Any]], dest: Path) -> list[str]:
         import matplotlib.pyplot as plt
     except ImportError:
         return []
-    colors = {"fixed1": "#2a78d6", "daily14": "#eb6834", "stream140": "#1baf7a",
-              "overrun21": "#6250d6"}  # fmt: skip
-    markers = {"fixed1": "o", "daily14": "s", "stream140": "^", "overrun21": "D"}
+
     methods = sorted(dict.fromkeys(r["method"] for r in rows), key=_order)
-    files = []
+    files: list[str] = []
     for n_max in (1000, 20000):
         for pi in (0.5, 0.2):
             metrics = [m for m in METRICS if any(
@@ -775,9 +842,33 @@ def make_figures(rows: list[dict[str, Any]], dest: Path) -> list[str]:
                 and r["hypothesis"] == "aa" for r in rows)]  # fmt: skip
             if not metrics:
                 continue
-            fig, axes = plt.subplots(len(metrics), 1, figsize=(10, 2.1 * len(metrics)),
-                                     sharex=True, squeeze=False)  # fmt: skip
+            fig_h = max(3.6, 1.85 * len(metrics) + 1.9)
+            fig, axes = plt.subplots(
+                len(metrics), 1, figsize=(12.2, fig_h), sharex=True, squeeze=False
+            )
+            # Identify engine-group boundaries (gbstats / spotify / ref) for visual dividers.
+            groups: list[tuple[str, int, int]] = []
+            group_names = {
+                "gbstats": "gbstats 0.8.0",
+                "spotify": "spotify 4.1.0",
+                "ref": "Reference",
+            }
+            for mi, m in enumerate(methods):
+                prefix = m.split(".", 1)[0]
+                glabel = group_names.get(prefix, prefix)
+                if groups and groups[-1][0] == glabel:
+                    groups[-1] = (glabel, groups[-1][1], mi)
+                else:
+                    groups.append((glabel, mi, mi))
+
+            seen_scheds: list[str] = []
             for ax, metric in zip(axes[:, 0], metrics, strict=True):
+                ax.axhspan(0, 5, color="#edf4fb", zorder=0)
+                for mi, m in enumerate(methods):
+                    if m in _NON_SEQ_METHODS:
+                        ax.axvspan(mi - 0.45, mi + 0.45, color="#f3f4f6", alpha=0.85, zorder=0)
+                for _, _, end in groups[:-1]:
+                    ax.axvline(end + 0.5, color="#cbd5e1", lw=0.9, ls=":", zorder=1)
                 for si, s in enumerate(SCHEDULE_ORDER):
                     xs, ys, lo, hi = [], [], [], []
                     for mi, m in enumerate(methods):
@@ -786,57 +877,513 @@ def make_figures(rows: list[dict[str, Any]], dest: Path) -> list[str]:
                                and r["hypothesis"] == "aa" and r["schedule"] == s]  # fmt: skip
                         if hit:
                             r = hit[0]
-                            xs.append(mi + (si - 1.5) * 0.18)
+                            xs.append(mi + (si - 1.5) * 0.17)
                             ys.append(100 * r["rate"])
                             lo.append(100 * (r["rate"] - r["rate_ci95"][0]))
                             hi.append(100 * (r["rate_ci95"][1] - r["rate"]))
-                    ax.errorbar(xs, ys, yerr=[lo, hi], fmt=markers[s], color=colors[s], ms=4,
-                                lw=1, capsize=0, label=s)  # fmt: skip
-                ax.axhline(5, color="#52514e", lw=1, ls="--")
+                    if xs:
+                        if s not in seen_scheds:
+                            seen_scheds.append(s)
+                        ax.errorbar(
+                            xs,
+                            ys,
+                            yerr=[lo, hi],
+                            fmt=_SCHED_MARKERS[s],
+                            color=_SCHED_COLORS[s],
+                            mec="white",
+                            mew=0.45,
+                            ms=5.2,
+                            lw=1.1,
+                            capsize=0,
+                            label=_SCHEDULE_LABELS[s],
+                            zorder=3,
+                        )
+                ax.axhline(5, color="#b91c1c", lw=1.0, ls="--", alpha=0.85, zorder=2)
                 ax.set_yscale("symlog", linthresh=10)
                 ax.set_ylim(0, 100)
+                ax.set_xlim(-0.55, len(methods) - 0.45)
                 ax.set_yticks([0, 5, 10, 20, 50, 100])
                 ax.set_yticklabels(["0", "5", "10", "20", "50", "100"])
-                ax.set_ylabel(f"{metric}\nFPR %", fontsize=8)
-                ax.tick_params(labelsize=7)
-                ax.grid(axis="y", color="#e5e4e0", lw=0.5)
-                for side in ("top", "right"):
-                    ax.spines[side].set_visible(False)
+                ax.set_ylabel(f"{_METRIC_SHORT.get(metric, metric)}\nFPR %", fontsize=8.5)
+                ax.tick_params(axis="both", labelsize=8.5, colors="#1f2937")
+                ax.grid(axis="y", color="#e2e8f0", lw=0.6, zorder=1)
+                _style_axis(ax)
+
+            if len(groups) > 1:
+                top_ax = axes[0, 0]
+                for glabel, start, end in groups:
+                    mid = 0.5 * (start + end)
+                    top_ax.text(
+                        mid,
+                        1.06,
+                        glabel,
+                        transform=top_ax.get_xaxis_transform(),
+                        ha="center",
+                        va="bottom",
+                        fontsize=9,
+                        fontweight="bold",
+                        color="#334155",
+                    )
+
             axes[-1, 0].set_xticks(range(len(methods)))
-            axes[-1, 0].set_xticklabels(methods, rotation=30, ha="right", fontsize=7)
-            axes[0, 0].legend(ncol=4, fontsize=7, frameon=False, loc="upper left")
-            fig.suptitle(f"A/A false-positive rate, N_max = {n_max:,}, B share {int(pi * 100)}%"
-                         " (dashed: nominal 5%; bars: 95% CI)", fontsize=9)  # fmt: skip
-            fig.tight_layout()
+            axes[-1, 0].set_xticklabels(
+                [_METHOD_SHORT.get(m, m) for m in methods], rotation=28, ha="right", fontsize=8.5
+            )
+            handles, labels = axes[0, 0].get_legend_handles_labels()
+            if handles:
+                fig.legend(
+                    handles,
+                    labels,
+                    loc="upper center",
+                    bbox_to_anchor=(0.5, 0.962),
+                    ncol=len(handles),
+                    fontsize=8.5,
+                    frameon=False,
+                    columnspacing=1.4,
+                    handletextpad=0.4,
+                )
+            fig.suptitle(
+                f"A/A False-Positive Rate — N_max = {n_max:,}, {int(pi * 100)}% to B",
+                fontsize=12,
+                fontweight="bold",
+                color="#0f172a",
+                y=0.992,
+            )
+            fig.text(
+                0.5,
+                0.967,
+                "Dashed red line: nominal 5% · Error bars: exact 95% Clopper-Pearson · "
+                "Gray columns: fixed-horizon / Bayesian (no sequential claim)",
+                ha="center",
+                va="bottom",
+                fontsize=8.2,
+                color="#475569",
+            )
+            fig.subplots_adjust(left=0.10, right=0.985, top=0.914, bottom=0.088, hspace=0.22)
             name = f"fpr_n{n_max}_b{int(pi * 100)}.png"
-            fig.savefig(dest / name, dpi=110)
+            fig.savefig(dest / name, dpi=180)
             plt.close(fig)
             files.append(name)
+
     # Power vs mean stopping N for claimed sequential methods (A/B, daily14 and stream140).
-    seq = ["gbstats.seq.rel", "gbstats.seq.rel.tuned", "gbstats.seq.abs", "spotify.gst",
-           "ref.msprt", "ref.acs", "ref.gst_obf"]  # fmt: skip
-    palette = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6"]
-    shapes = ["o", "s", "^", "D", "v", "P", "X"]
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4), sharey=True)
-    for ax, s in zip(axes, ("daily14", "stream140"), strict=True):
-        for m, col, mk in zip(seq, palette, shapes, strict=True):
-            hit = [r for r in rows if r["method"] == m and r["hypothesis"] == "ab"
-                   and r["schedule"] == s and r["n_max"] == 20000]  # fmt: skip
-            if hit:
-                ax.scatter([r["stop_frac_mean"] for r in hit], [100 * r["power"] for r in hit],
-                           color=col, marker=mk, s=24, label=m)  # fmt: skip
-        ax.set_title(f"{s}, N_max = 20,000 (all metrics and allocations)", fontsize=9)
-        ax.set_xlabel("mean stopping N / N_max", fontsize=8)
-        ax.grid(color="#e5e4e0", lw=0.5)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-    axes[0].set_ylabel("power % (fixed-horizon z-test at N_max: 80%)", fontsize=8)
-    axes[1].legend(fontsize=7, frameon=False)
-    fig.tight_layout()
-    fig.savefig(dest / "power_vs_stopping_n.png", dpi=110)
-    plt.close(fig)
-    files.append("power_vs_stopping_n.png")
+    ab_hits = [
+        r
+        for r in rows
+        if r["hypothesis"] == "ab"
+        and r["n_max"] == 20000
+        and r["schedule"] in ("daily14", "stream140")
+        and r["method"] in {m for m, *_ in _SEQ_STYLE}
+    ]
+    if ab_hits:
+        fig, axes = plt.subplots(1, 2, figsize=(11.4, 4.9), sharey=True)
+        panel_titles = {
+            "daily14": "daily14 (14 daily looks, N_max = 20,000)",
+            "stream140": "stream140 (140 looks, N_max = 20,000)",
+        }
+        legend_map: dict[str, Any] = {}
+        for ax, s in zip(axes, ("daily14", "stream140"), strict=True):
+            ax.axhline(80, color="#64748b", lw=1.0, ls="--", zorder=1)
+            for m, col, mk, lbl in _SEQ_STYLE:
+                hit = [r for r in ab_hits if r["method"] == m and r["schedule"] == s]
+                if hit:
+                    sc = ax.scatter(
+                        [r["stop_frac_mean"] for r in hit],
+                        [100 * r["power"] for r in hit],
+                        color=col,
+                        marker=mk,
+                        s=48,
+                        edgecolors="white",
+                        linewidths=0.6,
+                        alpha=0.92,
+                        label=lbl,
+                        zorder=3,
+                    )
+                    legend_map.setdefault(lbl, sc)
+            ax.set_title(panel_titles[s], fontsize=10, fontweight="bold", color="#1e293b", pad=8)
+            ax.set_xlabel("Mean stopping sample size (N / N_max)", fontsize=9.2, color="#1f2937")
+            ax.set_ylim(5, 96)
+            ax.tick_params(labelsize=8.8, colors="#1f2937")
+            ax.grid(color="#e2e8f0", lw=0.6, zorder=0)
+            _style_axis(ax)
+        axes[0].text(
+            0.98,
+            81.5,
+            "80% fixed-horizon design target",
+            transform=axes[0].get_yaxis_transform(),
+            ha="right",
+            va="bottom",
+            fontsize=8.2,
+            color="#475569",
+        )
+        axes[0].set_ylabel(
+            "Power (%) across all metrics & allocations", fontsize=9.2, color="#1f2937"
+        )
+        fig.suptitle(
+            "Power vs. Expected Stopping Sample Size (Claimed Sequential Methods)",
+            fontsize=12,
+            fontweight="bold",
+            color="#0f172a",
+            y=0.98,
+        )
+        if legend_map:
+            fig.legend(
+                list(legend_map.values()),
+                list(legend_map.keys()),
+                loc="lower center",
+                bbox_to_anchor=(0.5, 0.01),
+                ncol=4,
+                fontsize=8.5,
+                frameon=False,
+                columnspacing=1.3,
+                handletextpad=0.35,
+            )
+        fig.subplots_adjust(left=0.075, right=0.985, top=0.84, bottom=0.22, wspace=0.08)
+        fig.savefig(dest / "power_vs_stopping_n.png", dpi=180)
+        plt.close(fig)
+        files.append("power_vs_stopping_n.png")
     return files
+
+
+def make_headline_figure(
+    summary: dict[str, Any],
+    product_rule: dict[str, Any],
+    gst_reference: dict[str, Any],
+    dest: Path,
+) -> Path | None:
+    """Two-panel summary figure for the README from published study JSONs.
+
+    Left: key A/A false-positive rates with exact 95% Clopper-Pearson intervals, comparing
+    library defaults against the arms >= 150 guard, GrowthBook's product rule, and the
+    like-for-like rho = 2 reference GST.
+    Right: share of claimed primary A/A cells violating FPR <= 5% (Holm FWER = 0.05).
+    """
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ImportError:
+        return None
+
+    cells = {(r["method"], r["unit"], r["schedule"]): r for r in summary["cells"]}
+    sens = {
+        (r["method"], r["unit"], r["schedule"]): r for r in summary.get("sensitivity_min_arm", [])
+    }
+    prod = {(r["method"], r["unit"], r["schedule"]): r for r in product_rule.get("rows", [])}
+    gref = {(r["unit"], r["schedule"]): r for r in gst_reference.get("cells", [])}
+
+    scenarios: list[tuple[str, str, str, str]] = [
+        (
+            "gbstats.seq.rel",
+            "normal-n20000-b50-aa",
+            "stream140",
+            "gbstats seq (rel, N*=5k)\nNormal, N=20k, 50/50, 140 looks",
+        ),
+        (
+            "gbstats.seq.abs",
+            "bern_p01-n20000-b50-aa",
+            "stream140",
+            "gbstats seq (abs, N*=5k)\n1% conv., N=20k, 50/50, 140 looks",
+        ),
+        (
+            "gbstats.seq.rel",
+            "bern_p01-n20000-b50-aa",
+            "stream140",
+            "gbstats seq (rel, N*=5k)\n1% conv., N=20k, 50/50, 140 looks*",
+        ),
+        (
+            "gbstats.seq.rel",
+            "lognorm-n20000-b20-aa",
+            "stream140",
+            "gbstats seq (rel, N*=5k)\nLognormal, N=20k, 20% B, 140 looks",
+        ),
+        (
+            "gbstats.seq.rel",
+            "lognorm-n1000-b20-aa",
+            "stream140",
+            "gbstats seq (rel, N*=5k)\nLognormal, N=1k, 20% B, 140 looks",
+        ),
+        (
+            "gbstats.seq.rel.tuned",
+            "lognorm-n1000-b20-aa",
+            "stream140",
+            "gbstats seq (rel, N*=N_max)\nLognormal, N=1k, 20% B, 140 looks",
+        ),
+        (
+            "spotify.gst",
+            "normal-n20000-b50-aa",
+            "stream140",
+            "spotify GST (ρ = 2)\nNormal, N=20k, 50/50, 140 looks",
+        ),
+        (
+            "spotify.gst",
+            "bern_p10-n1000-b20-aa",
+            "stream140",
+            "spotify GST (ρ = 2)\n10% conv., N=1k, 20% B, 140 looks",
+        ),
+        (
+            "spotify.gst",
+            "bern_p01-n1000-b20-aa",
+            "daily14",
+            "spotify GST (ρ = 2)\n1% conv., N=1k, 20% B, 14 looks",
+        ),
+    ]
+
+    fig, (ax_l, ax_r) = plt.subplots(
+        1, 2, figsize=(13.6, 6.6), gridspec_kw={"width_ratios": [1.35, 1.0]}
+    )
+
+    c_all = "#D55E00"  # vermilion: library default (all looks)
+    c_arm = "#0072B2"  # blue: arms >= 150 users
+    c_prod = "#009E73"  # teal-green: GrowthBook product rule
+    c_pow2 = "#CC79A7"  # purple: like-for-like ref GST (rho=2)
+
+    # Panel A: key scenarios
+    n_rows = len(scenarios)
+    ys = np.arange(n_rows)[::-1].astype(float)
+    ax_l.axvspan(0, 5, color="#edf4fb", zorder=0)
+    ax_l.axvline(5, color="#b91c1c", lw=1.1, ls="--", alpha=0.85, zorder=1)
+    ax_l.text(
+        5.5,
+        n_rows - 0.42,
+        "5% nominal",
+        va="top",
+        ha="left",
+        fontsize=7.8,
+        color="#b91c1c",
+    )
+    # Separator between gbstats (first 6) and spotify (last 3)
+    ax_l.axhline(2.5, color="#cbd5e1", lw=1.0, ls=":", zorder=1)
+
+    for idx, (m, u, s, _) in enumerate(scenarios):
+        y = ys[idx]
+        r = cells[(m, u, s)]
+        rate, ci = 100 * r["rate"], [100 * x for x in r["rate_ci95"]]
+        ax_l.errorbar(
+            rate,
+            y + 0.17,
+            xerr=[[rate - ci[0]], [ci[1] - rate]],
+            fmt="o",
+            color=c_all,
+            mec="white",
+            mew=0.5,
+            ms=6.2,
+            lw=1.3,
+            capsize=0,
+            label="All looks (library default)" if idx == 0 else None,
+            zorder=4,
+        )
+        ax_l.text(
+            ci[1] + 0.7,
+            y + 0.17,
+            f"{rate:.1f}%",
+            va="center",
+            ha="left",
+            fontsize=8.2,
+            fontweight="bold",
+            color="#9a3412" if rate > 5.5 else "#334155",
+        )
+        sr = sens.get((m, u, s))
+        if sr is not None:
+            gr, gci = 100 * sr["rate_guarded"], [100 * x for x in sr["rate_guarded_ci95"]]
+            ax_l.errorbar(
+                gr,
+                y - 0.04,
+                xerr=[[gr - gci[0]], [gci[1] - gr]],
+                fmt="s",
+                color=c_arm,
+                mec="white",
+                mew=0.5,
+                ms=5.6,
+                lw=1.2,
+                capsize=0,
+                label="Arms ≥ 150 users (sensitivity)" if idx == 0 else None,
+                zorder=3,
+            )
+        pr = prod.get((m, u, s))
+        if pr is not None:
+            prate, pci = 100 * pr["rate_product"], [100 * x for x in pr["rate_product_ci95"]]
+            ax_l.errorbar(
+                prate,
+                y - 0.25,
+                xerr=[[prate - pci[0]], [pci[1] - prate]],
+                fmt="^",
+                color=c_prod,
+                mec="white",
+                mew=0.5,
+                ms=6.0,
+                lw=1.2,
+                capsize=0,
+                label="GrowthBook product rule (total ≥ 150)" if idx == 0 else None,
+                zorder=3,
+            )
+        if m == "spotify.gst" and (u, s) in gref and u == "bern_p10-n1000-b20-aa":
+            pw = gref[(u, s)]["ref.gst_pow2"]
+            pwr, pwci = 100 * pw["rate"], [100 * x for x in pw["rate_ci95"]]
+            ax_l.errorbar(
+                pwr,
+                y - 0.25,
+                xerr=[[pwr - pwci[0]], [pwci[1] - pwr]],
+                fmt="D",
+                color=c_pow2,
+                mec="white",
+                mew=0.5,
+                ms=5.8,
+                lw=1.2,
+                capsize=0,
+                label="Like-for-like ref GST (ρ = 2, n−1 var)" if idx == 7 else None,
+                zorder=3,
+            )
+            ax_l.text(
+                pwci[1] + 0.7,
+                y - 0.25,
+                f"{pwr:.1f}%",
+                va="center",
+                ha="left",
+                fontsize=7.8,
+                color="#7c2d62",
+            )
+
+    ax_l.set_yticks(ys)
+    ax_l.set_yticklabels([lbl for *_, lbl in scenarios], fontsize=8.3, color="#1f2937")
+    ax_l.set_xlim(-0.8, 43.5)
+    ax_l.set_ylim(-0.65, n_rows - 0.35)
+    ax_l.set_xlabel("False-Positive Rate (%) with exact 95% CI", fontsize=9.2, color="#1f2937")
+    ax_l.set_title(
+        "A. Key Claimed A/A Scenarios (Nominal 5%)",
+        fontsize=10.5,
+        fontweight="bold",
+        color="#0f172a",
+        loc="left",
+        pad=10,
+    )
+    ax_l.grid(axis="x", color="#e2e8f0", lw=0.6, zorder=0)
+    ax_l.tick_params(axis="x", labelsize=8.8, colors="#1f2937")
+    _style_axis(ax_l)
+
+    # Panel B: share of primary cells violating per sequential method
+    bar_methods: list[tuple[str, str]] = [
+        ("gbstats.seq.abs", "gbstats seq (abs)"),
+        ("gbstats.seq.rel", "gbstats seq (rel, N*=5k)"),
+        ("gbstats.seq.rel.tuned", "gbstats seq (rel, N*=N_max)"),
+        ("spotify.gst", "spotify GST (ρ = 2)"),
+        ("ref.acs", "ref ACS (N*=N_max)"),
+        ("ref.msprt", "ref mSPRT"),
+        ("ref.gst_obf", "ref GST (OBF)"),
+    ]
+    by = np.arange(len(bar_methods))[::-1].astype(float)
+    bh = 0.24
+    ax_r.axhline(2.5, color="#cbd5e1", lw=1.0, ls=":", zorder=1)
+    for i, (m, _) in enumerate(bar_methods):
+        y = by[i]
+        prim = [r for r in summary["cells"] if r["method"] == m and r["family"] == "fpr_primary"]
+        tot = len(prim)
+        v_all = sum(r["verdict"] == "violation" for r in prim)
+        g_prim = [
+            r
+            for r in summary.get("sensitivity_min_arm", [])
+            if r["method"] == m and r["family"] == "fpr_primary"
+        ]
+        v_arm = sum(r["verdict_guarded"] == "violation" for r in g_prim)
+        p_prim = [
+            r
+            for r in product_rule.get("rows", [])
+            if r["method"] == m and r["family"] == "fpr_primary"
+        ]
+        has_prod = bool(p_prim) and m.startswith("gbstats.")
+        v_prod = sum(r["verdict_product"] == "violation" for r in p_prim) if has_prod else None
+
+        offs = (bh, 0.0, -bh) if has_prod else (bh / 2, -bh / 2)
+        pct_all = 100 * v_all / tot if tot else 0.0
+        pct_arm = 100 * v_arm / tot if tot else 0.0
+        ax_r.barh(y + offs[0], pct_all, height=bh * 0.9, color=c_all, zorder=3)
+        ax_r.text(
+            pct_all + 0.8,
+            y + offs[0],
+            f"{v_all}/{tot}",
+            va="center",
+            ha="left",
+            fontsize=8.0,
+            fontweight="bold",
+            color="#9a3412" if v_all else "#475569",
+        )
+        ax_r.barh(y + offs[1], pct_arm, height=bh * 0.9, color=c_arm, zorder=3)
+        ax_r.text(
+            pct_arm + 0.8,
+            y + offs[1],
+            f"{v_arm}/{tot}",
+            va="center",
+            ha="left",
+            fontsize=7.8,
+            color="#075985" if v_arm else "#475569",
+        )
+        if v_prod is not None:
+            pct_prod = 100 * v_prod / tot if tot else 0.0
+            ax_r.barh(y + offs[2], pct_prod, height=bh * 0.9, color=c_prod, zorder=3)
+            ax_r.text(
+                pct_prod + 0.8,
+                y + offs[2],
+                f"{v_prod}/{tot}",
+                va="center",
+                ha="left",
+                fontsize=7.8,
+                color="#065f46" if v_prod else "#475569",
+            )
+
+    ax_r.set_yticks(by)
+    ax_r.set_yticklabels([lbl for _, lbl in bar_methods], fontsize=8.5, color="#1f2937")
+    ax_r.set_xlim(0, 44)
+    ax_r.set_ylim(-0.6, len(bar_methods) - 0.4)
+    ax_r.set_xlabel("Claimed Primary A/A Cells Flagged (%)", fontsize=9.2, color="#1f2937")
+    ax_r.set_title(
+        "B. Primary Violations Across All Scenarios",
+        fontsize=10.5,
+        fontweight="bold",
+        color="#0f172a",
+        loc="left",
+        pad=10,
+    )
+    ax_r.grid(axis="x", color="#e2e8f0", lw=0.6, zorder=0)
+    ax_r.tick_params(axis="x", labelsize=8.8, colors="#1f2937")
+    _style_axis(ax_r)
+
+    handles, labels = ax_l.get_legend_handles_labels()
+    fig.legend(
+        handles,
+        labels,
+        loc="upper center",
+        bbox_to_anchor=(0.5, 0.935),
+        ncol=4,
+        fontsize=8.6,
+        frameon=False,
+        columnspacing=1.3,
+        handletextpad=0.4,
+    )
+    fig.suptitle(
+        "peekaudit Full Study: Sequential-Testing False-Positive Audit "
+        "(20,000 A/A Replicates / Unit)",
+        fontsize=12.5,
+        fontweight="bold",
+        color="#0f172a",
+        y=0.985,
+    )
+    fig.text(
+        0.5,
+        0.012,
+        "*Under GrowthBook's default product rule (larger arm metric total ≥ 150), 0% of 1% "
+        "conversion replicates at N = 20k (50/50) display a result;\n"
+        "revenue cells still reach total ≥ 150 within a few users. "
+        "Primary violations tested one-sided (FPR > 5%) with Holm FWER = 0.05 per method.",
+        ha="center",
+        va="bottom",
+        fontsize=7.8,
+        color="#475569",
+    )
+    fig.subplots_adjust(left=0.22, right=0.98, top=0.84, bottom=0.14, wspace=0.46)
+    out = dest / "headline_audit.png"
+    fig.savefig(out, dpi=180)
+    plt.close(fig)
+    return out
 
 
 def report(run_dir: str | Path, publish: str | Path | None = None) -> dict[str, Any]:

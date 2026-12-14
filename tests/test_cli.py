@@ -34,6 +34,10 @@ def test_no_command_prints_help() -> None:
         ["run", "--config", "no-such-config.json"],
         ["verify", "--method", "no-such-method"],
         ["verify", "--method", "ref.acs"],  # a reference method has no engine to compare with
+        ["verify", "--method", "no_such_module_xyz:factory"],
+        ["verify", "--method", "math:sqrt"],
+        ["verify", "--n", "0"],
+        ["verify", "--n-gst", "0"],
     ],
 )
 def test_usage_errors_exit_2_with_a_message(
