@@ -8,10 +8,11 @@ from peekaudit.methods.base import (
     sample_moments,
     stopping_outcome,
 )
-from peekaudit.methods.registry import METHOD_NAMES, all_methods, get_method
+from peekaudit.methods.registry import METHOD_NAMES, OPTIONAL_METHOD_NAMES, all_methods, get_method
 
 __all__ = [
     "METHOD_NAMES",
+    "OPTIONAL_METHOD_NAMES",
     "EvalContext",
     "Method",
     "MethodOutput",

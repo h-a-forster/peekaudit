@@ -36,6 +36,8 @@ dependencies = ["numpy>=1.26", "scipy>=1.11"]
 # The audited engines, pinned exactly: results are specific to these versions.
 # bokeh<3.10: chartify 5.0.1 (a spotify-confidence dependency) fails to import with bokeh 3.10.
 engines = ["gbstats==0.8.0", "spotify-confidence==4.1.0", "bokeh<3.10"]
+tea-tasting = ["tea-tasting>=1.14"]
+expectation = ["expectation>=0.6.0; python_version >= '3.12'"]
 plot = ["matplotlib>=3.8"]
 all = ["gbstats==0.8.0", "spotify-confidence==4.1.0", "bokeh<3.10", "matplotlib>=3.8"]
 

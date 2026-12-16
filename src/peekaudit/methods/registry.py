@@ -43,11 +43,31 @@ REGISTRY: dict[str, Callable[[], Method]] = {
 
 METHOD_NAMES: tuple[str, ...] = tuple(REGISTRY)
 
+#: First-class optional engine adapters outside the 11-method main study grid.
+OPTIONAL_REGISTRY: dict[str, Callable[[], Method]] = {
+    "tea.welch_t": _adapter("tea_tasting_adapter", "TeaTastingMean", variant="welch_t"),
+    "tea.z": _adapter("tea_tasting_adapter", "TeaTastingMean", variant="z"),
+    "tea.student_t": _adapter("tea_tasting_adapter", "TeaTastingMean", variant="student_t"),
+    "tea.prop_pooled": _adapter("tea_tasting_adapter", "TeaTastingProportion", equal_var=True),
+    "tea.prop_unpooled": _adapter("tea_tasting_adapter", "TeaTastingProportion", equal_var=False),
+    "tea.prop_pooled.rel": _adapter(
+        "tea_tasting_adapter", "TeaTastingProportion", equal_var=True, scale="relative"
+    ),
+    "tea.prop_unpooled.rel": _adapter(
+        "tea_tasting_adapter", "TeaTastingProportion", equal_var=False, scale="relative"
+    ),
+    "expectation.ksample": _adapter("expectation_adapter", "ExpectationKSample"),
+}
+
+OPTIONAL_METHOD_NAMES: tuple[str, ...] = tuple(OPTIONAL_REGISTRY)
+
 
 def get_method(spec: str) -> Method:
     """A registered name, or ``module:factory`` for a third-party method (factory() -> Method)."""
     if spec in REGISTRY:
         return REGISTRY[spec]()
+    if spec in OPTIONAL_REGISTRY:
+        return OPTIONAL_REGISTRY[spec]()
     if ":" in spec:
         module, attr = spec.split(":", 1)
         obj = getattr(importlib.import_module(module), attr)
@@ -55,7 +75,8 @@ def get_method(spec: str) -> Method:
         if not isinstance(method, Method):
             raise TypeError(f"{spec} did not produce a peekaudit Method")
         return method
-    raise KeyError(f"unknown method {spec!r}; known: {', '.join(METHOD_NAMES)}")
+    known = ", ".join((*METHOD_NAMES, *OPTIONAL_METHOD_NAMES))
+    raise KeyError(f"unknown method {spec!r}; known: {known}")
 
 
 def all_methods(names: tuple[str, ...] | list[str] | None = None) -> list[Method]:

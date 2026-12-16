@@ -48,7 +48,9 @@ conformance check.
 | `src/peekaudit/methods/reference.py` | naive z, mSPRT, ACS, GST-OBF; GST rho = 2 (control, not in the grid) | done |
 | `src/peekaudit/methods/gbstats_adapter.py` | gbstats engine calls + vectorised mirror | done |
 | `src/peekaudit/methods/spotify_adapter.py` | spotify-confidence engine calls + mirror | done |
-| `src/peekaudit/methods/registry.py` | method names -> factories | done |
+| `src/peekaudit/methods/tea_tasting_adapter.py` | optional tea-tasting engine adapter (`Mean`, `Proportion`) | done |
+| `src/peekaudit/methods/expectation_adapter.py` | optional expectation engine adapter (`KSampleSequentialTest`, one-sample stream) | done |
+| `src/peekaudit/methods/registry.py` | method names -> factories (study + optional adapters) | done |
 | `src/peekaudit/verify.py` | mirror-vs-engine randomised grid and in-loop agreement | done |
 | `src/peekaudit/runner.py` | units, config validation, process pool, checkpoints, provenance, progress log | done |
 | `src/peekaudit/sensitivity.py` | FPR counting only looks with both arms >= 150, and under GrowthBook's product rule (DESIGN 4.3; checkpointed) | done |

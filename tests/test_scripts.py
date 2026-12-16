@@ -48,6 +48,36 @@ def test_gbstats_rare_conversion_repro_runs(capsys) -> None:  # type: ignore[no-
     assert "relative" in out and "absolute" in out
 
 
+def test_gbstats_rare_conversion_repro_clopper_pearson_guards() -> None:
+    import pytest
+
+    mod = _load("gbstats_rare_conversion_repro")
+    lo, hi = mod.clopper_pearson(0, 10)
+    assert lo == 0.0 and 0.0 < hi < 1.0
+    lo, hi = mod.clopper_pearson(10, 10)
+    assert 0.0 < lo < 1.0 and hi == 1.0
+    for k, n in ((-1, 10), (11, 10), (0, 0), (0, -5), (True, 10), (1, False)):
+        with pytest.raises(ValueError):
+            mod.clopper_pearson(k, n)
+
+
+def test_gbstats_rare_conversion_repro_routes_through_adapter(monkeypatch, capsys) -> None:  # type: ignore[no-untyped-def]
+    from peekaudit.methods.gbstats_adapter import GbstatsSequential
+
+    mod = _load("gbstats_rare_conversion_repro")
+    seen: list[bool] = []
+    orig = GbstatsSequential.evaluate_engine
+
+    def spy(self: GbstatsSequential, stats: Any, ctx: Any) -> Any:
+        seen.append(self.relative)
+        return orig(self, stats, ctx)
+
+    monkeypatch.setattr(GbstatsSequential, "evaluate_engine", spy)
+    mod.main(["--reps", "2", "--looks", "3", "--n", "1000"])
+    assert seen == [True, False]
+    assert "relative" in capsys.readouterr().out
+
+
 def _main_style(real: Any) -> type:
     """A test class with GrowthBook main's API (``([(a, b)], config)``, camelCase fields)
     around the real 0.8.0 one."""
