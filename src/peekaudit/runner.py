@@ -40,7 +40,7 @@ from scipy.stats import norm
 
 from peekaudit import __version__
 from peekaudit.methods.base import EvalContext, Method, MethodOutput, stopping_outcome
-from peekaudit.methods.registry import METHOD_NAMES, all_methods
+from peekaudit.methods.registry import METHOD_NAMES, OPTIONAL_METHOD_NAMES, all_methods
 from peekaudit.scenarios import (
     MASTER_SEED,
     SCHEDULES,
@@ -89,9 +89,10 @@ class StudyConfig:
                 errors.append(f"{key} must be an integer >= 0 (got {v!r})")
         if not self.methods:
             errors.append("methods must not be empty")
-        bad_m = [m for m in self.methods if m not in METHOD_NAMES and ":" not in m]
+        known_methods = (*METHOD_NAMES, *OPTIONAL_METHOD_NAMES)
+        bad_m = [m for m in self.methods if m not in known_methods and ":" not in m]
         if bad_m:
-            errors.append(f"unknown methods {bad_m}; known: {', '.join(METHOD_NAMES)}")
+            errors.append(f"unknown methods {bad_m}; known: {', '.join(known_methods)}")
         if not self.schedules:
             errors.append("schedules must not be empty")
         bad_s = [s for s in self.schedules if s not in SCHEDULES]

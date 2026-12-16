@@ -131,7 +131,7 @@ def _engine_stat(stats: LookStats, arm: str, i: int, j: int) -> Any:
     return SampleMeanStatistic(n=n, sum=s, sum_squares=q)
 
 
-def _compute(test_cls: Any, stat_a: Any, stat_b: Any, cfg: Any) -> SimpleNamespace:
+def compute_gbstats_test(test_cls: Any, stat_a: Any, stat_b: Any, cfg: Any) -> SimpleNamespace:
     """Run one engine test and return its result under the 0.8.0 (PyPI) field names.
 
     gbstats 0.8.0 on PyPI takes ``(stat_a, stat_b, config)`` and returns snake_case fields.
@@ -155,6 +155,9 @@ def _compute(test_cls: Any, stat_a: Any, stat_b: Any, cfg: Any) -> SimpleNamespa
         p_value=get("p_value", "pValue"),
         chance_to_win=get("chance_to_win", "chanceToWin"),
     )
+
+
+_compute = compute_gbstats_test
 
 
 class _GbstatsMethod(Method):

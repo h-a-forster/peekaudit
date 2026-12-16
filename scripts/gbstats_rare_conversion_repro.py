@@ -1,4 +1,4 @@
-"""Standalone Monte Carlo reproduction (gbstats, numpy and scipy).
+"""Monte Carlo reproduction of gbstats rare-conversion sequential FPR (via peekaudit adapter).
 
 A/A test, 1% conversion rate in both arms, 20,000 users split 50/50, results checked at 140
 equally spaced looks with ``SequentialTwoSidedTTest`` (default tuning 5,000, alpha 0.05). A
@@ -13,8 +13,8 @@ the median number of control conversions at the first false rejection (8 for the
 effect), consistent with the relative interval's delta-method variance being unreliable while
 the control rate rests on few events.
 
-``call_engine`` bridges the call signature and field names of gbstats 0.8.0 (PyPI) and
-GrowthBook main. Checked on 0.8.0 and against a stand-in for main's API, not on main itself.
+Engine calls route through :mod:`peekaudit.methods.gbstats_adapter`, which bridges the call
+signature and field names of gbstats 0.8.0 (PyPI) and GrowthBook main.
 
 Usage: uv run python scripts/gbstats_rare_conversion_repro.py [--reps 1000] [--seed 1]
 """
@@ -22,36 +22,40 @@ Usage: uv run python scripts/gbstats_rare_conversion_repro.py [--reps 1000] [--s
 from __future__ import annotations
 
 import argparse
-import inspect
 import warnings
+from typing import Any
 
 import numpy as np
-from gbstats.frequentist.tests import SequentialConfig, SequentialTwoSidedTTest
-from gbstats.models.statistics import ProportionStatistic
-from scipy import stats as st
+
+from peekaudit.methods.base import EvalContext, stopping_outcome
+from peekaudit.methods.gbstats_adapter import GbstatsSequential, compute_gbstats_test
+from peekaudit.scenarios import METRICS
+from peekaudit.simulate import LookStats
+from peekaudit.stats import clopper_pearson as _clopper_pearson
 
 warnings.filterwarnings("ignore")
 
 
-def call_engine(test_cls, stat_a, stat_b, config):  # type: ignore[no-untyped-def]
-    """One gbstats test result as (error_message, p_value).
-
-    gbstats 0.8.0 (PyPI) takes ``(stat_a, stat_b, config)`` and returns snake_case fields;
-    GrowthBook main takes ``([(stat_a, stat_b)], config)`` and returns camelCase ones.
-    """
-    params = list(inspect.signature(test_cls.__init__).parameters)
-    if params[1] == "stats":
-        res = test_cls([(stat_a, stat_b)], config).compute_result()
-    else:
-        res = test_cls(stat_a, stat_b, config).compute_result()
-    err = getattr(res, "error_message", getattr(res, "errorMessage", None))
-    return err, getattr(res, "p_value", getattr(res, "pValue", None))
+def call_engine(
+    test_cls: Any, stat_a: Any, stat_b: Any, config: Any
+) -> tuple[str | None, float | None]:
+    """One gbstats test result as ``(error_message, p_value)`` via the peekaudit adapter."""
+    res = compute_gbstats_test(test_cls, stat_a, stat_b, config)
+    return res.error_message, res.p_value
 
 
 def clopper_pearson(k: int, n: int) -> tuple[float, float]:
-    lo = 0.0 if k == 0 else float(st.beta.ppf(0.025, k, n - k + 1))
-    hi = 1.0 if k == n else float(st.beta.ppf(0.975, k + 1, n - k))
-    return lo, hi
+    """Exact 95% Clopper-Pearson interval for ``k / n`` with explicit count validation."""
+    if (
+        isinstance(k, bool)
+        or isinstance(n, bool)
+        or not isinstance(k, int)
+        or not isinstance(n, int)
+    ):
+        raise ValueError(f"k and n must be integers, got k={k!r}, n={n!r}")
+    if n <= 0 or k < 0 or k > n:
+        raise ValueError(f"counts must satisfy 0 <= k <= n and n > 0, got k={k}, n={n}")
+    return _clopper_pearson(k, n, conf=0.95)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -72,23 +76,32 @@ def main(argv: list[str] | None = None) -> None:
     inc_b = rng.binomial(np.diff(n_b, prepend=0), args.p, size=(args.reps, args.looks))
     conv_a, conv_b = inc_a.cumsum(axis=1), inc_b.cumsum(axis=1)
 
+    stats = LookStats(
+        n_a=n_a,
+        sum_a=conv_a.astype(float),
+        sumsq_a=conv_a.astype(float),
+        n_b=n_b,
+        sum_b=conv_b.astype(float),
+        sumsq_b=conv_b.astype(float),
+        binary=True,
+    )
+    ctx = EvalContext(
+        metric=METRICS["bern_p01"],
+        n_max=args.n,
+        schedule="custom",
+        cols=np.arange(args.looks),
+        tau=0.0,
+        alpha=0.05,
+    )
+
     for diff_type in ("relative", "absolute"):
-        cfg = SequentialConfig(difference_type=diff_type, alpha=0.05)
-        false_pos, control_events = 0, []
-        for i in range(args.reps):
-            for j in range(args.looks):
-                err, p = call_engine(
-                    SequentialTwoSidedTTest,
-                    ProportionStatistic(n=int(n_a[j]), sum=float(conv_a[i, j])),
-                    ProportionStatistic(n=int(n_b[j]), sum=float(conv_b[i, j])),
-                    cfg,
-                )
-                if err is None and p < 0.05:
-                    false_pos += 1
-                    control_events.append(int(conv_a[i, j]))
-                    break
+        method = GbstatsSequential(relative=(diff_type == "relative"), tuned=False)
+        outcome = stopping_outcome(method.evaluate_engine(stats, ctx))
+        rejected = outcome["sign"] != 0
+        false_pos = int(rejected.sum())
+        control_events = conv_a[rejected, outcome["stop"][rejected]]
         lo, hi = clopper_pearson(false_pos, args.reps)
-        med = f"{np.median(control_events):.0f}" if control_events else "-"
+        med = f"{np.median(control_events):.0f}" if control_events.size else "-"
         print(
             f"{diff_type:<9} FPR {100 * false_pos / args.reps:5.1f}% "
             f"[{100 * lo:.1f}, {100 * hi:.1f}] ({false_pos}/{args.reps}); "
