@@ -3,6 +3,29 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](pyproject.toml)
 
+**In plain English:** In an online A/B test, checking a standard statistical test every day and stopping as soon as it looks significant is a classic trap called "peeking"—it can turn a promised 5% false-positive rate into 20%–40%. Modern experimentation platforms offer "sequential tests" designed to let teams check results continuously while keeping false positives under control. But those guarantees are usually derived under tidy assumptions, whereas real product metrics have skewed revenue, rare 1% conversions, unequal traffic splits, and small early sample sizes.
+
+`peekaudit` stress-tests real open-source A/B testing engines (`gbstats` 0.8.0 and `spotify-confidence` 4.1.0) alongside exact mathematical reference methods across 2,224 test scenarios (20,000 A/A and 10,000 A/B runs per unit):
+- **Real false-positive spikes under realistic data:** `gbstats` sequential relative tests violate the 5% false-positive cap in **14 of 96** primary cells (up to **16.7%**; **22 of 96** and up to **37.2%** when tuned to `N_max`), while `spotify-confidence` group sequential tests violate in **21 of 60** claimed cells (up to **20.5%**).
+- **Scale choice matters:** Switching `gbstats` sequential testing from relative to absolute scale drops primary violations to **0 of 96**, pinpointing the delta-method relative variance as the main driver on rare conversions.
+- **Power vs. peeking trade-off:** Group sequential tests keep ~75–88% power and stop at 64–78% of planned traffic, whereas anytime-valid confidence sequences trade substantial power (~40–64% on well-behaved metrics, 12–28% on heavy-tailed revenue) for unlimited peeking.
+
+<details>
+<summary>Key terms (plain English)</summary>
+
+- **Peeking (optional stopping):** Repeatedly checking an A/B test as data arrives and stopping early when a result looks significant, which inflates false positives under standard fixed-horizon tests.
+- **A/A test & False-Positive Rate (FPR):** Running an experiment where both groups are identical (no true effect) to measure how often a method falsely declares a winner (ideally at most 5%).
+- **Group sequential test (GST):** A sequential method that spends its 5% false-positive budget across a planned maximum sample size `N_max`, allowing early stopping without exceeding the cap if you stop by `N_max`.
+- **Anytime-valid confidence sequence:** A statistical boundary designed to remain valid at *any* stopping time, even if you monitor continuously or run past the originally planned sample size.
+- **Statistical power:** The probability that a test detects a real improvement when one genuinely exists.
+- **Heavy-tailed / skewed metric:** A metric like user revenue where most users spend zero and a tiny fraction spend huge amounts, causing normal-distribution approximations to break down at small sample sizes.
+
+</details>
+
+---
+
+## Technical Overview
+
 **Do open-source A/B testing engines keep their sequential-testing guarantees?**
 
 Experimentation platforms promise that sequential tests let you peek at results as often as you like without inflating false positives. **peekaudit** puts that claim to the test against shipped open-source engine code under realistic conditions that vendor benchmarks often omit: skewed and heavy-tailed revenue, rare conversions, ratio metrics, unequal traffic splits, small sample sizes, dense look schedules, and runs past the planned sample size.
